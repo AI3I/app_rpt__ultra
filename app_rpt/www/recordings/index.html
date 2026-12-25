@@ -74,6 +74,7 @@ summary .meta { color: var(--muted); font-weight: 400; font-size: 13px; white-sp
 .ev button:first-child { margin-left: -6px; }
 .ev button:hover { background: var(--line); color: var(--fg); }
 .ev button.rx { color: var(--accent); font-weight: 600; }
+.ev button.ker { font-weight: 600; }
 .prog { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); }
 .note { color: var(--muted); padding: 32px 0; text-align: center; }
 footer { color: var(--muted); font-size: 12px; padding: 8px 0 32px; }
@@ -96,6 +97,7 @@ footer { color: var(--muted); font-size: 12px; padding: 8px 0 32px; }
         </label>
         <label title="Hide recordings in which nothing was received: only IDs, announcements and the like"><input type="checkbox" id="rx"> Received only</label>
         <label><input type="checkbox" id="pkt"> Packets only</label>
+        <label title="Recordings in which someone keyed up briefly four or more times in a row"><input type="checkbox" id="ker"> Kerchunking only</label>
         <label><input type="checkbox" id="auto"> Play next</label>
       </div>
     </div>
@@ -119,6 +121,7 @@ const S = {
   data: null, node: null,
   min: +store.get("min", 0), auto: store.get("auto", "1") === "1",
   pkt: store.get("pkt", "0") === "1", rx: store.get("rx", "0") === "1",
+  ker: store.get("ker", "0") === "1",
   row: null              // row element currently loaded in the player
 };
 const audio = new Audio();
@@ -179,9 +182,11 @@ function render(keepOpen) {
   // Days newest first; recordings within a day in the order they happened
   const days = new Map();
   for (const [name, secs, start, pkts = [], flat = []] of nodes[S.node]) {
-    if (secs < S.min || (S.pkt && !pkts.length)) continue;
+    // Kerchunks are short, so that filter goes before the length one
+    if ((secs < S.min && !S.ker) || (S.pkt && !pkts.length)) continue;
     const evs = [];
     for (let i = 0; i < flat.length; i += 3) evs.push({ at: flat[i], text: S.data.labels[flat[i + 1]], dur: flat[i + 2] });
+    if (S.ker && !evs.some(isKer)) continue;
     // Without a log for that day there's no telling, so those stay listed
     if (S.rx && evs.length && !evs.some(isRx)) continue;
     const d = when(name, start);
@@ -234,6 +239,7 @@ function row(it) {
   return el;
 }
 
+function isKer(e) { return e.text.startsWith("kerchunking"); }
 function isRx(e) { return /^(Local RX|RX from )/.test(e.text); }
 
 // What the node logged during a recording; a click plays from that point
@@ -244,6 +250,7 @@ function events(el, evs) {
     for (const e of list) {
       const b = document.createElement("button"), at = Math.floor(e.at / 60) + ":" + String(e.at % 60).padStart(2, "0");
       if (isRx(e)) b.className = "rx";
+      if (isKer(e)) b.className = "ker";
       b.textContent = `${at} ${e.text}` + (isRx(e) ? ` ${e.dur < 1 ? "<1" : e.dur} s` : "");
       b.title = `Play from ${at}`;
       b.onclick = () => playFrom(el, e.at);
@@ -333,6 +340,8 @@ $("min").value = String(S.min);
 $("min").onchange = e => { S.min = +e.target.value; store.set("min", S.min); audio.pause(); S.row = null; render(); };
 $("rx").checked = S.rx;
 $("rx").onchange = e => { S.rx = e.target.checked; store.set("rx", S.rx ? "1" : "0"); audio.pause(); S.row = null; render(); };
+$("ker").checked = S.ker;
+$("ker").onchange = e => { S.ker = e.target.checked; store.set("ker", S.ker ? "1" : "0"); audio.pause(); S.row = null; render(); };
 $("pkt").checked = S.pkt;
 $("pkt").onchange = e => { S.pkt = e.target.checked; store.set("pkt", S.pkt ? "1" : "0"); audio.pause(); S.row = null; render(); };
 $("auto").checked = S.auto;

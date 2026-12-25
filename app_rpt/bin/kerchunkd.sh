@@ -17,9 +17,12 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 # kerchunkd.sh - Kerchunk detection daemon
-# This daemon runs continuously and monitors for kerchunks in near real-time.
-# When consecutive kerchunks are detected, it plays a warning message
-# immediately after the transmission ends (no cron delay).
+# Follows app_rpt's activity log (archivedir in rpt.conf) for signals on the
+# local receiver and counts quick keyups in a row.  At KERCHUNK_THRESHOLD, in
+# active mode, it asks for identification once the channel is clear.
+#
+# app_rpt's own "Kerchunks" counter (rpt stats) isn't used: it goes up for
+# every unkey that gets a courtesy tone, however long the transmission was.
 #
 # USAGE: Start via systemd service or run in background
 
@@ -34,282 +37,222 @@ source "${SCRIPT_DIR}/common.sh"
 #    Configuration
 # ==============================================================================
 
-# Poll interval in seconds (how often to check for new transmissions)
-POLL_INTERVAL="${POLL_INTERVAL:-1}"
-
-# Kerchunk detection mode (passive=log only, active=log+play warning)
-KERCHUNK_MODE="${KERCHUNK_MODE:-passive}"
-
-# Kerchunk detection threshold
-KERCHUNK_THRESHOLD="${KERCHUNK_THRESHOLD:-3}"
-
-# Rate limiting (seconds between warning messages)
-KERCHUNK_WAITLIMIT="${KERCHUNK_WAITLIMIT:-30}"
-
-# Delay (seconds) after COS drops before playing the warning
-KERCHUNK_WARNDELAY="${KERCHUNK_WARNDELAY:-2}"
-
-# Kerchunk duration range (seconds)
-KERCHUNK_MIN_DURATION="${KERCHUNK_MIN_DURATION:-0.2}"  # Minimum duration to count (ignore noise/blips)
-KERCHUNK_MAX_DURATION="${KERCHUNK_MAX_DURATION:-1.5}"  # Maximum duration - anything over this resets counter
-
-# PID file and lock file (per-node, outside sticky /tmp to avoid fs.protected_regular)
+RPTCONF="${RPTCONF:-/etc/asterisk/rpt.conf}"
+STATS_LOG="${BASEDIR}/log/kerchunk_stats.log"
 PID_FILE="${BASEDIR}/lib/kerchunkd_${MYNODE}.pid"
 LOCK_FILE="${BASEDIR}/lib/kerchunkd_${MYNODE}.lock"
 
-# State file locations
-STATE_DIR="${BASEDIR}/lib/kerchunk_${MYNODE}"
-CONSECUTIVE_FILE="${STATE_DIR}/consecutive"
-LAST_WARNING_FILE="${STATE_DIR}/last_warning"
-LAST_KEYUPS_FILE="${STATE_DIR}/last_keyups"
-LAST_TXTIME_FILE="${STATE_DIR}/last_txtime"
-LAST_KERCHUNKS_FILE="${STATE_DIR}/last_kerchunks"
+# Longest a due reminder waits for the channel to clear (seconds)
+REMINDER_EXPIRES=15
+
+# Read KERCHUNK_* from config.ini.  Called for every transmission, so operating
+# modes (KERCHUNK_ENABLE) and edits take effect without a restart.
+load_settings() {
+    local line
+    KERCHUNK_ENABLE=0 KERCHUNK_MODE=passive KERCHUNK_THRESHOLD=4 KERCHUNK_MAX_DURATION=1.5
+    KERCHUNK_RESET=30 KERCHUNK_WAITLIMIT=30 KERCHUNK_WARNDELAY=2
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" =~ ^KERCHUNK_(MODE)=\"?(active|passive) ||
+            "$line" =~ ^KERCHUNK_(ENABLE|THRESHOLD|MAX_DURATION|RESET|WAITLIMIT|WARNDELAY)=\"?([0-9]+(\.[0-9]+)?) ]]; then
+            printf -v "KERCHUNK_${BASH_REMATCH[1]}" '%s' "${BASH_REMATCH[2]}"
+        fi
+    done <"$CONFIG_FILE"
+    # The activity log has whole seconds
+    MAX_SECONDS=$((10#${KERCHUNK_MAX_DURATION%%.*}))
+    THRESHOLD=$((10#${KERCHUNK_THRESHOLD%%.*}))
+    RESET=$((10#${KERCHUNK_RESET%%.*}))
+    WAITLIMIT=$((10#${KERCHUNK_WAITLIMIT%%.*}))
+    WARNDELAY=$((10#${KERCHUNK_WARNDELAY%%.*}))
+    ((THRESHOLD > 0)) || THRESHOLD=1
+}
 
 # ==============================================================================
-#    Functions
+#    Statistics
 # ==============================================================================
 
-# Convert TX time string (HH:MM:SS:mmm) to total milliseconds
-txtime_to_ms() {
-    local txtime="$1"
+# Usage: log_stats <seconds> <consecutive> <reminder: no|no-passive|yes|skipped> <kerchunk|normal|reminder>
+# Format: Timestamp, Node, Duration, Consecutive, Reminder, Type, State
+log_stats() {
+    local state now
+    state=$(asterisk -rx "rpt stats ${MYNODE}" 2>/dev/null | awk -F: '/^Selected system state/ { gsub(/ /, "", $2); print $2 }') || true
+    printf -v now '%(%Y-%m-%d %H:%M:%S)T' -1
+    echo "${now}, ${MYNODE}, ${1}s, ${2}, ${3}, ${4}, state_${state:-unknown}" >>"$STATS_LOG"
+}
 
-    # Parse HH:MM:SS:mmm format
-    if [[ $txtime =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        local hours="${BASH_REMATCH[1]}"
-        local minutes="${BASH_REMATCH[2]}"
-        local seconds="${BASH_REMATCH[3]}"
-        local ms="${BASH_REMATCH[4]}"
+# ==============================================================================
+#    Detection
+# ==============================================================================
 
-        # Convert to total milliseconds (force base-10 to handle leading zeros)
-        local total_ms=$(( (10#$hours * 3600 + 10#$minutes * 60 + 10#$seconds) * 1000 + 10#$ms ))
-        echo "$total_ms"
-    else
-        echo "0"
+KEYED_AT=0      # when the signal now on the receiver came up; 0 = none
+ENDED_AT=0      # when the last one dropped
+COUNT=0         # quick keyups in a row
+REMIND_AT=0     # when the reminder is due; 0 = none
+REMIND_COUNT=0  # how many keyups it is for
+REMINDED_AT=0   # when the last one was given
+
+# One line of the activity log: YYYYMMDDHHMMSS,RXKEY|RXUNKEY,MAIN
+handle_line() {
+    [[ "$1" =~ ^([0-9]{8})([0-9]{2})([0-9]{2})([0-9]{2}),(RXKEY|RXUNKEY),MAIN ]] || return 0
+    local event="${BASH_REMATCH[5]}" at now seconds
+    at=$(date -d "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}" +%s) || return 0
+
+    if [[ "$event" == RXKEY ]]; then
+        KEYED_AT=$at
+        return 0
     fi
-}
+    ((KEYED_AT > 0)) || return 0
+    seconds=$((at - KEYED_AT))
+    ((KEYED_AT - ENDED_AT <= RESET)) || COUNT=0
+    KEYED_AT=0
+    ENDED_AT=$at
 
-get_stats() {
-    # Get current keyups, TX time, and kerchunks from rpt stats
-    local stats
-    stats=$(asterisk -rx "rpt stats ${MYNODE}" 2>/dev/null)
-
-    # Extract keyups
-    local keyups
-    keyups=$(echo "$stats" | grep "Keyups since system initialization" | awk -F: '{print $2}' | tr -d ' ')
-    [[ "$keyups" =~ ^[0-9]+$ ]] || keyups="0"
-
-    # Extract kerchunks (RF-only, excludes node connect events)
-    local kerchunks
-    kerchunks=$(echo "$stats" | grep "Kerchunks since system initialization" | awk -F: '{print $2}' | tr -d ' ')
-    [[ "$kerchunks" =~ ^[0-9]+$ ]] || kerchunks="0"
-
-    # Extract TX time
-    local txtime
-    txtime=$(echo "$stats" | grep "TX time since system initialization" | awk -F: '{print $2":"$3":"$4":"$5}' | tr -d ' ')
-    [[ -n "$txtime" ]] || txtime="00:00:00:000"
-
-    # Convert TX time to milliseconds
-    local txtime_ms
-    txtime_ms=$(txtime_to_ms "$txtime")
-
-    echo "${keyups}:${txtime_ms}:${kerchunks}"
-}
-
-initialize_state() {
-    mkdir -p "${STATE_DIR}"
-    [[ -f "${CONSECUTIVE_FILE}" ]] || echo "0" > "${CONSECUTIVE_FILE}"
-    [[ -f "${LAST_WARNING_FILE}" ]] || echo "0" > "${LAST_WARNING_FILE}"
-    [[ -f "${LAST_KEYUPS_FILE}" ]] || echo "0" > "${LAST_KEYUPS_FILE}"
-    [[ -f "${LAST_TXTIME_FILE}" ]] || echo "0" > "${LAST_TXTIME_FILE}"
-    if [[ ! -f "${LAST_KERCHUNKS_FILE}" ]]; then
-        local cur_kerchunks
-        cur_kerchunks=$(asterisk -rx "rpt stats ${MYNODE}" 2>/dev/null | grep "Kerchunks since system initialization" | awk -F: '{print $2}' | tr -d ' ')
-        [[ "$cur_kerchunks" =~ ^[0-9]+$ ]] || cur_kerchunks="0"
-        echo "$cur_kerchunks" > "${LAST_KERCHUNKS_FILE}"
-    fi
-}
-
-read_state() {
-    CONSECUTIVE=$(cat "${CONSECUTIVE_FILE}" 2>/dev/null || echo "0")
-    LAST_WARNING=$(cat "${LAST_WARNING_FILE}" 2>/dev/null || echo "0")
-    LAST_KEYUPS=$(cat "${LAST_KEYUPS_FILE}" 2>/dev/null || echo "0")
-    LAST_TXTIME=$(cat "${LAST_TXTIME_FILE}" 2>/dev/null || echo "0")
-    LAST_KERCHUNKS=$(cat "${LAST_KERCHUNKS_FILE}" 2>/dev/null || echo "0")
-}
-
-write_state() {
-    echo "${CONSECUTIVE}" > "${CONSECUTIVE_FILE}"
-    echo "${LAST_WARNING}" > "${LAST_WARNING_FILE}"
-    echo "${LAST_KEYUPS}" > "${LAST_KEYUPS_FILE}"
-    echo "${LAST_TXTIME}" > "${LAST_TXTIME_FILE}"
-    echo "${LAST_KERCHUNKS}" > "${LAST_KERCHUNKS_FILE}"
-}
-
-log_kerchunk_stats() {
-    local duration="$1"
-    local consecutive="$2"
-    local warning_played="$3"
-    local transmission_type="$4"  # "kerchunk" or "normal"
-
-    # Log file location
-    local stats_log="/opt/app_rpt/log/kerchunk_stats.log"
-
-    # Get current system state
-    local current_state
-    current_state=$(grep "^Selected system state" < <(asterisk -rx "rpt stats ${MYNODE}" 2>/dev/null) | awk -F: '{print $2}' | tr -d ' ' || echo "unknown")
-
-    # Format: Timestamp, Node, Duration, Consecutive, Warning_Played, Type, State
-    echo "$(date '+%Y-%m-%d %H:%M:%S'), ${MYNODE}, ${duration}s, ${consecutive}, ${warning_played}, ${transmission_type}, state_${current_state}" >> "$stats_log"
-}
-
-play_kerchunk_warning() {
-    sleep "${KERCHUNK_WARNDELAY}"
-    log "Playing kerchunk reminder message (consecutive: ${CONSECUTIVE})"
-
-    # Check if we have a custom message
-    if [[ -f "${SOUNDS}/custom/kerchunk_reminder.ulaw" ]]; then
-        asterisk -rx "rpt localplay ${MYNODE} ${SOUNDS}/custom/kerchunk_reminder" &>/dev/null
-    else
-        # Use default TMS5220 message: "Please identify"
-        asterisk -rx "rpt localplay ${MYNODE} ${SOUNDS}/_male/please" &>/dev/null
-        sleep 0.2
-        asterisk -rx "rpt localplay ${MYNODE} ${SOUNDS}/_male/identify" &>/dev/null
-    fi
-}
-
-check_rate_limit() {
-    local now
-    now=$(date +%s)
-    local elapsed=$((now - LAST_WARNING))
-
-    if [[ $elapsed -lt $KERCHUNK_WAITLIMIT ]]; then
-        return 1
+    load_settings
+    if [[ "$KERCHUNK_ENABLE" != 1 ]]; then
+        COUNT=0 REMIND_AT=0
+        return 0
     fi
 
+    if ((seconds > MAX_SECONDS)); then
+        COUNT=0 REMIND_AT=0 # someone is talking
+        log_stats "$seconds" 0 no normal
+        return 0
+    fi
+    COUNT=$((COUNT + 1))
+    log_stats "$seconds" "$COUNT" no kerchunk
+    printf -v now '%(%s)T' -1
+    ((now - at <= 60)) || return 0 # an old log, just opened
+    if ((REMIND_AT > 0)); then
+        REMIND_AT=$((at + WARNDELAY)) REMIND_COUNT=$COUNT # still at it: wait for the end
+    elif ((COUNT >= THRESHOLD && at - REMINDED_AT >= WAITLIMIT)); then
+        REMIND_AT=$((at + WARNDELAY)) REMIND_COUNT=$COUNT
+    fi
     return 0
 }
 
-# ==============================================================================
-#    Main Daemon Loop
-# ==============================================================================
-
-_loop_iteration() {
-    # Read current state
-    read_state
-
-    # Get current stats (keyups:txtime_ms:kerchunks)
-    local stats
-    stats=$(get_stats)
-    local current_keyups
-    current_keyups=$(echo "$stats" | cut -d: -f1)
-    local current_txtime
-    current_txtime=$(echo "$stats" | cut -d: -f2)
-    local current_kerchunks
-    current_kerchunks=$(echo "$stats" | cut -d: -f3)
-
-    local new_kerchunks=$((current_kerchunks - LAST_KERCHUNKS))
-    local new_keyups=$((current_keyups - LAST_KEYUPS))
-
-    if [[ $new_kerchunks -gt 0 ]]; then
-        # app_rpt classified this as a kerchunk (RF-only, node connects excluded)
-        local avg_duration_s="n/a"
-        if [[ $new_keyups -gt 0 ]]; then
-            local txtime_delta_ms=$((current_txtime - LAST_TXTIME))
-            local avg_duration_ms=$((txtime_delta_ms / new_keyups))
-            avg_duration_s=$(awk "BEGIN {printf \"%.1f\", $avg_duration_ms/1000.0}")
-        fi
-
-        CONSECUTIVE=$((CONSECUTIVE + new_kerchunks))
-        log "Kerchunk detected (duration: ${avg_duration_s}s, consecutive: ${CONSECUTIVE})"
-
-        if [[ $CONSECUTIVE -ge $KERCHUNK_THRESHOLD ]]; then
-            log "Kerchunk threshold reached (${CONSECUTIVE} >= ${KERCHUNK_THRESHOLD})"
-
-            if [[ "$KERCHUNK_MODE" == "active" ]]; then
-                if check_rate_limit; then
-                    play_kerchunk_warning
-                    log_kerchunk_stats "$avg_duration_s" "$CONSECUTIVE" "yes" "kerchunk"
-                    LAST_WARNING=$(date +%s)
-                    CONSECUTIVE=0
-                else
-                    log_kerchunk_stats "$avg_duration_s" "$CONSECUTIVE" "no" "kerchunk"
-                fi
-            else
-                log "Passive mode: kerchunks logged, no warning played"
-                log_kerchunk_stats "$avg_duration_s" "$CONSECUTIVE" "no-passive" "kerchunk"
-                CONSECUTIVE=0
-            fi
-        else
-            log_kerchunk_stats "$avg_duration_s" "$CONSECUTIVE" "no" "kerchunk"
-        fi
-
-    elif [[ $new_keyups -gt 0 ]]; then
-        # Keyups increased but kerchunks counter didn't — use duration to decide
-        # whether this is a normal transmission (reset counter) or a non-RF event
-        # like a node connect (ignore entirely)
-        local txtime_delta_ms=$((current_txtime - LAST_TXTIME))
-        local avg_duration_ms=$((txtime_delta_ms / new_keyups))
-        local avg_duration_s=$(awk "BEGIN {printf \"%.1f\", $avg_duration_ms/1000.0}")
-
-        local kerchunk_min_ms=$(awk "BEGIN {printf \"%.0f\", $KERCHUNK_MIN_DURATION*1000}")
-        local kerchunk_max_ms=$(awk "BEGIN {printf \"%.0f\", $KERCHUNK_MAX_DURATION*1000}")
-
-        if [[ $avg_duration_ms -lt $kerchunk_min_ms ]]; then
-            # Too short — noise/blip, ignore
-            log "Transmission too short (duration: ${avg_duration_s}s < ${KERCHUNK_MIN_DURATION}s, ignored)"
-        elif [[ $avg_duration_ms -gt $kerchunk_max_ms ]]; then
-            # Long enough to be a normal transmission — reset consecutive counter
-            log "Normal transmission detected (duration: ${avg_duration_s}s > ${KERCHUNK_MAX_DURATION}s, consecutive reset)"
-            log_kerchunk_stats "$avg_duration_s" "0" "no" "normal"
-            CONSECUTIVE=0
-        else
-            # In kerchunk duration range but not counted by app_rpt — non-RF event (e.g. node connect), ignore
-            log "Non-RF event ignored (duration: ${avg_duration_s}s, not counted as kerchunk by app_rpt)"
-        fi
-    fi
-
-    # Update state
-    LAST_KEYUPS=$current_keyups
-    LAST_TXTIME=$current_txtime
-    LAST_KERCHUNKS=$current_kerchunks
-    write_state
+channel_busy() {
+    ((KEYED_AT > 0)) && return 0
+    asterisk -rx "rpt show variables ${MYNODE}" 2>/dev/null | grep -qE '^ *RPT_(TX|RX)KEYED=1'
 }
 
-main_loop() {
-    log "Kerchunk daemon started (poll: ${POLL_INTERVAL}s, mode: ${KERCHUNK_MODE}, threshold: ${KERCHUNK_THRESHOLD}, duration: ${KERCHUNK_MIN_DURATION}-${KERCHUNK_MAX_DURATION}s, warndelay: ${KERCHUNK_WARNDELAY}s)"
+play_reminder() {
+    local phrase="${BASEDIR}/lib/kerchunk_reminder"
+    if [[ -f "${SOUNDS}/custom/kerchunk_reminder.ulaw" ]]; then
+        phrase="${SOUNDS}/custom/kerchunk_reminder"
+    else
+        # One file: app_rpt pauses before each one it plays
+        cat "${SOUNDS}/_male/please.ulaw" "${SOUNDS}/_male/identify.ulaw" >"$phrase.ulaw"
+    fi
+    ast_play "$phrase" >/dev/null
+}
 
-    # Initialize state
-    initialize_state
+# Give the reminder that is due, unless the channel stays busy too long
+check_reminder() {
+    local now
+    printf -v now '%(%s)T' -1
+    ((REMIND_AT > 0 && now >= REMIND_AT)) || return 0
+    load_settings
+    if [[ "$KERCHUNK_ENABLE" != 1 ]]; then
+        COUNT=0 REMIND_AT=0
+        return 0
+    fi
+    if channel_busy; then
+        ((now - REMIND_AT >= REMINDER_EXPIRES)) || return 0
+        log "Kerchunk reminder skipped after $REMIND_COUNT quick keyups: channel stayed busy"
+        log_stats 0 "$REMIND_COUNT" skipped reminder
+    elif [[ "$KERCHUNK_MODE" == active ]]; then
+        log "Kerchunk reminder played after $REMIND_COUNT quick keyups"
+        play_reminder
+        log_stats 0 "$REMIND_COUNT" yes reminder
+        REMINDED_AT=$now
+    else
+        log "$REMIND_COUNT quick keyups in a row; no reminder in passive mode"
+        log_stats 0 "$REMIND_COUNT" no-passive reminder
+        REMINDED_AT=$now
+    fi
+    COUNT=0 REMIND_AT=0
+}
 
-    while true; do
-        _loop_iteration || log_error "Loop iteration failed (exit $?), recovering..."
-        sleep "$POLL_INTERVAL"
+# ==============================================================================
+#    Activity log
+# ==============================================================================
+
+DAY=""      # day of the log that is open
+LOG_OPEN=0
+PARTIAL=""  # a line still being written
+NO_ARCHIVE=0
+
+# Open today's log on descriptor 8; app_rpt creates it at the day's first event
+open_log() {
+    local dir today
+    dir=$(sed -n 's/^archivedir[[:space:]]*=[[:space:]]*\([^;[:space:]]*\).*/\1/p' "$RPTCONF" 2>/dev/null | head -1) || true
+    if [[ -z "$dir" ]]; then
+        ((NO_ARCHIVE)) || log_error "Kerchunk detection needs the activity log: archivedir is not set in $RPTCONF"
+        NO_ARCHIVE=1
+        return 0
+    fi
+    NO_ARCHIVE=0
+    printf -v today '%(%Y%m%d)T' -1
+    [[ -r "$dir/$MYNODE/$today.txt" ]] || return 0
+    exec 8<"$dir/$MYNODE/$today.txt"
+    LOG_OPEN=1 DAY=$today PARTIAL=""
+}
+
+read_log() {
+    local line
+    while :; do
+        if IFS= read -r line <&8; then
+            line="$PARTIAL$line" PARTIAL=""
+            handle_line "$line"
+        else
+            PARTIAL+="$line"
+            return 0
+        fi
     done
+}
+
+loop_iteration() {
+    local today
+    if ((LOG_OPEN)); then
+        # The day first: what is left of the old log is then read before it closes
+        printf -v today '%(%Y%m%d)T' -1
+        read_log
+        if [[ "$today" != "$DAY" ]]; then
+            exec 8<&-
+            LOG_OPEN=0
+        fi
+    fi
+    if ! ((LOG_OPEN)); then
+        open_log
+    fi
+    check_reminder
 }
 
 # ==============================================================================
 #    Daemon Startup
 # ==============================================================================
 
-# Use flock for atomic single-instance enforcement (eliminates TOCTOU race)
+# Use flock for atomic single-instance enforcement
 exec 9>"$LOCK_FILE"
 if ! flock -n 9; then
-    OLD_PID=$(cat "$PID_FILE" 2>/dev/null || echo "unknown")
-    log "Kerchunk daemon already running (PID: $OLD_PID)"
+    log "Kerchunk daemon already running (PID: $(cat "$PID_FILE" 2>/dev/null || echo unknown))"
     exit 1
 fi
-
-# Write PID file now that we hold the lock
-echo $$ > "$PID_FILE"
-
-# Cleanup on exit
+echo $$ >"$PID_FILE"
 trap 'rm -f "$PID_FILE" "$LOCK_FILE"; log "Kerchunk daemon stopped"' EXIT
 
-# Check if kerchunk monitoring is enabled
-if [[ "${KERCHUNK_ENABLE:-0}" != "1" ]]; then
-    log "Kerchunk monitoring disabled (KERCHUNK_ENABLE=0)"
-    exit 0
+# Kept by versions before 2.0.15
+rm -rf "${BASEDIR:?}/lib/kerchunk_${MYNODE:?}"
+
+load_settings
+log "Kerchunk daemon started (enabled: $KERCHUNK_ENABLE, mode: $KERCHUNK_MODE, threshold: $THRESHOLD, up to ${MAX_SECONDS}s, reset: ${RESET}s, delay: ${WARNDELAY}s)"
+
+# Only what happens from now on
+open_log
+if ((LOG_OPEN)); then
+    cat <&8 >/dev/null
 fi
 
-# Start main loop
-main_loop
+while true; do
+    loop_iteration || log_error "Kerchunk daemon: loop iteration failed, continuing"
+    sleep 0.5
+done

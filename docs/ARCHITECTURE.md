@@ -125,8 +125,8 @@ WantedBy=multi-user.target
 ```
 
 **How it integrates:**
-1. Polls `asterisk -rx "rpt stats"` every 1 second (vs. cron's 1 minute)
-2. Tracks transmission durations in real-time
+1. Follows app_rpt's activity log (`archivedir`) twice a second (vs. cron's 1 minute)
+2. Times each signal on the local receiver
 3. Logs to `/opt/app_rpt/log/kerchunk_stats.log` (CSV format)
 4. Plays audio warnings via `asterisk -rx "rpt localplay"` (active mode)
 5. Survives Asterisk restarts (systemd auto-restarts it)

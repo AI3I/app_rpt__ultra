@@ -199,33 +199,29 @@ This script keeps a child node in sync with its hub.  It pulls the node's config
 |AUTOUPGRADE|0 or 1 (_boolean_)|Whether to automatically upgrade child nodes when hub version changes.<br />_**0**_: manual upgrades only (default)<br />_**1**_: automatic upgrades via configkeeper.sh<br />**NOTE:** Only applies to child nodes (FETCHLOCAL=1).|
 ### kerchunkd.sh
 #### SYSTEMD SERVICE: continuous daemon
-This daemon monitors for consecutive short transmissions (kerchunks) with intelligent detection and optional polite reminders. The daemon runs continuously and responds within seconds of detecting kerchunk patterns, providing immediate behavioral feedback when in active mode, or detailed statistics logging in passive mode.
+This daemon counts quick keyups (kerchunks) in a row on the local receiver. In passive mode it only logs them; in active mode it also asks for identification.
 
 **How It Works:**
-1. Monitors `rpt stats` every 1 second for transmission duration changes
-2. Uses three-tier detection logic based on min/max duration range:
-   - **< MIN_DURATION**: Ignored (noise/blips, not counted)
-   - **MIN to MAX_DURATION**: Counted as kerchunk
-   - **> MAX_DURATION**: Normal transmission (resets counter)
-3. Tracks consecutive kerchunks with smart reset on normal transmissions
-4. **Passive mode** (default): Logs statistics to `/var/log/kerchunk_stats.log`
-5. **Active mode**: Plays "Please identify" after threshold + logs statistics
-6. Rate limits warnings to prevent harassment (default: 30 seconds between warnings)
+1. Follows the node's activity log (`archivedir` in _rpt.conf_, required) twice a second and times each signal on the local receiver; linked nodes are not counted. app_rpt's own "Kerchunks" statistic isn't used: it goes up for every unkey that gets a courtesy tone, however long the transmission was
+2. A keyup of up to `KERCHUNK_MAX_DURATION` counts; a longer one, or `KERCHUNK_RESET` seconds of quiet, starts the count over
+3. At `KERCHUNK_THRESHOLD` the reminder is due `KERCHUNK_WARNDELAY` seconds after the last keyup. It waits for the channel to clear, and is dropped if someone starts talking or the channel stays busy for 15 seconds
+4. Reminders are at least `KERCHUNK_WAITLIMIT` seconds apart
+5. Settings are read for every transmission, so operating modes and edits take effect without a restart
 
 **Configuration Variables:**
 |Variables|Values|Description & Behaviors (config.ini)|
 |-|-|-|
-|KERCHUNK_ENABLE|0 or 1 (_boolean_)|Enable kerchunk monitoring.<br />_**0**_: disabled<br />_**1**_: enabled (default)<br />**Note:** Auto-disabled by statekeeper during net, secure and command modes|
-|KERCHUNK_MODE|passive or active|Detection mode.<br />_**passive**_: log only (default)<br />_**active**_: log + play warning message|
-|KERCHUNK_THRESHOLD|_integer_|Number of consecutive kerchunks before triggering (logging or warning).<br />Default: _**3**_|
-|KERCHUNK_MIN_DURATION|_decimal_|Minimum transmission duration (seconds) to count as kerchunk.<br />Transmissions shorter than this are ignored (noise/blips).<br />Default: _**0.2**_ seconds|
-|KERCHUNK_MAX_DURATION|_decimal_|Maximum transmission duration (seconds) to count as kerchunk.<br />Transmissions longer than this reset the counter (normal transmission).<br />Default: _**1.5**_ seconds|
-|KERCHUNK_WAITLIMIT|_integer_|Seconds between warning messages (rate limiting, active mode only).<br />Default: _**30**_ seconds|
+|KERCHUNK_ENABLE|0 or 1 (_boolean_)|Enable kerchunk monitoring.<br />_**0**_: disabled<br />_**1**_: enabled (default)<br />**Note:** Set by the operating mode: off in net, secure, command and service|
+|KERCHUNK_MODE|passive or active|Detection mode.<br />_**passive**_: log only (default)<br />_**active**_: log + play the reminder|
+|KERCHUNK_THRESHOLD|_integer_|Quick keyups in a row before the reminder.<br />Default: _**4**_|
+|KERCHUNK_MAX_DURATION|_decimal_|Longest keyup (seconds) that counts. The activity log has whole seconds, so 1.5 counts keyups logged as 0 or 1 second.<br />Default: _**1.5**_ seconds|
+|KERCHUNK_RESET|_integer_|Seconds of quiet that start the count over.<br />Default: _**30**_ seconds|
+|KERCHUNK_WAITLIMIT|_integer_|Least seconds between reminders.<br />Default: _**30**_ seconds|
+|KERCHUNK_WARNDELAY|_integer_|Seconds after the last keyup before the reminder. app_rpt writes its activity log every 2 seconds, so less than 2 makes little difference.<br />Default: _**2**_ seconds|
 
 **Default Message:**
 - Uses TMS5220 vocabulary: "Please identify"
-- Files automatically concatenated: `please.ulaw` + `identify.ulaw`
-- Creates: `/opt/app_rpt/sounds/custom/kerchunk_reminder.ulaw`
+- Joined from `_male/please.ulaw` and `_male/identify.ulaw` into `lib/kerchunk_reminder.ulaw`
 
 **Custom Message (Optional):**
 You can record a custom message and save it as:
@@ -250,44 +246,43 @@ sudo systemctl disable kerchunkd.service
 
 # View logs
 sudo journalctl -u kerchunkd.service -f
-tail -f /var/log/app_rpt.log | grep kerchunk
+tail -f /opt/app_rpt/log/app_rpt.log | grep -i kerchunk
 ```
 
 **Statistics Logging:**
-The daemon logs all transmissions to `/var/log/kerchunk_stats.log` in CSV format:
+The daemon logs all transmissions to `/opt/app_rpt/log/kerchunk_stats.log` in CSV format:
 ```
-Timestamp, Node, Duration, Consecutive_Count, Warning_Played, Type, State
-2026-01-07 20:00:00, 1999, 0.6s, 1, no, kerchunk, state_0
-2026-01-07 20:00:10, 1999, 0.7s, 2, no, kerchunk, state_0
-2026-01-07 20:00:20, 1999, 0.8s, 3, no-passive, kerchunk, state_0
-2026-01-07 20:00:30, 1999, 5.2s, 0, no, normal, state_0
+Timestamp, Node, Duration, Consecutive_Count, Reminder, Type, State
+2026-01-07 20:00:00, 1999, 0s, 1, no, kerchunk, state_0
+2026-01-07 20:00:03, 1999, 1s, 2, no, kerchunk, state_0
+2026-01-07 20:00:05, 1999, 0s, 3, no, kerchunk, state_0
+2026-01-07 20:00:08, 1999, 0s, 4, no, kerchunk, state_0
+2026-01-07 20:00:10, 1999, 0s, 4, no-passive, reminder, state_0
+2026-01-07 20:00:30, 1999, 5s, 0, no, normal, state_0
 ```
+The hub's recordings page also marks kerchunking, from the activity logs.
+
+A `reminder` line says `yes` (played), `no-passive` (would have been, in active mode) or `skipped` (channel stayed busy).
 
 This provides valuable data for analyzing transmission patterns and tuning detection parameters.
 
 **Testing Passive Mode (default):**
 1. Set `KERCHUNK_ENABLE=1` and `KERCHUNK_MODE=passive` in config.ini
-2. Restart daemon: `sudo systemctl restart kerchunkd.service`
-3. Make 3 short transmissions (0.5-1.0 seconds each)
-4. Check logs: `tail -f /var/log/kerchunk_stats.log`
-5. Look for consecutive count reaching threshold
-6. No audio warning will play - passive mode logs only
+2. Make 4 short transmissions (0.5-1.0 seconds each) within a few seconds of each other
+3. Check logs: `tail -f /opt/app_rpt/log/kerchunk_stats.log`
+4. Look for a `reminder, no-passive` line; nothing is played in passive mode
 
 **Testing Active Mode:**
 1. Set `KERCHUNK_MODE=active` in config.ini
-2. Restart daemon: `sudo systemctl restart kerchunkd.service`
-3. Make 3 short transmissions (0.5-1.0 seconds each)
-4. Wait 2-3 seconds after last transmission
-5. Listen for "Please identify" warning
-6. Check logs to verify both audio and statistics
+2. Make 4 short transmissions (0.5-1.0 seconds each) within a few seconds of each other
+3. Wait 2-3 seconds after the last one
+4. Listen for "Please identify"
 
 **Tuning Detection:**
-- Increase `KERCHUNK_MAX_DURATION` if legitimate short transmissions are flagged
-- Decrease `KERCHUNK_MIN_DURATION` if very short kerchunks are missed
-- Adjust `KERCHUNK_THRESHOLD` based on desired sensitivity
-- Review `/var/log/kerchunk_stats.log` to analyze actual transmission patterns
+- Raise `KERCHUNK_THRESHOLD` if ordinary short replies set it off
+- Review `/opt/app_rpt/log/kerchunk_stats.log` to analyze actual transmission patterns
 
-**Note:** The daemon requires `asterisk.service` to be running and uses app_rpt's internal statistics for transmission timing.
+**Note:** The daemon requires `asterisk.service` to be running and an `archivedir` in _rpt.conf_.
 ### datadumper.sh
 #### CRONTAB: midnight daily
 This purges old recordings after they have aged by the defined period in the script.

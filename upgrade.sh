@@ -958,6 +958,23 @@ renumber_mode_functions() {
     return 0
 }
 
+# The kerchunk threshold shipped as 3 until 2.0.15, when detection began to use
+# real transmission lengths; 4 suits that better.  KERCHUNK_MIN_DURATION, gone
+# since, marks a config that is still from before.
+migrate_kerchunk_threshold() {
+    local f
+    for f in "$CONFIG_FILE" "$BACKUP_BASE"/*/config.ini; do
+        [[ -f "$f" ]] && grep -q '^KERCHUNK_MIN_DURATION=' "$f" && grep -qE '^KERCHUNK_THRESHOLD=3([^0-9]|$)' "$f" || continue
+        if [[ "$DRY_RUN" == true ]]; then
+            log_info "[DRY RUN] Would set KERCHUNK_THRESHOLD to 4 in $f"
+        else
+            sed -i 's/^KERCHUNK_THRESHOLD=3/KERCHUNK_THRESHOLD=4/' "$f"
+            log_info "KERCHUNK_THRESHOLD set to the new default, 4, in $f"
+        fi
+    done
+    return 0
+}
+
 # Courtesy tones are sorted: 01-77 tone sequences, single tones before two-tone
 # ones, each from the fewest notes to the most; 78-85 sound effects; 86-95 Morse
 # letters.  The shipped table replaces the old one, and every setting that names
@@ -1244,6 +1261,15 @@ install_scripts() {
             log_info "Updating kerchunkd systemd service..."
             cp "$REPO_DIR/kerchunkd.service" /etc/systemd/system/kerchunkd.service
             systemctl daemon-reload
+            # Turned on once, with 2.0.15: until then it was often left off for
+            # miscounting.  KERCHUNK_ENABLE=0 or disabling it again turns it off.
+            local kstate kver
+            kstate=$(systemctl is-enabled kerchunkd 2>/dev/null) || true
+            kver=$(get_installed_version)
+            if [[ "$kstate" == disabled && "$kver" =~ ^[0-9] && "$kver" != 2.0.15 ]] &&
+                [[ "$(printf '%s\n' "$kver" 2.0.15 | sort -V | head -1)" == "$kver" ]]; then
+                systemctl enable kerchunkd 2>/dev/null && log_info "kerchunkd turned on (KERCHUNK_ENABLE and KERCHUNK_MODE in config.ini set what it does)"
+            fi
             # Restart whenever enabled: a daemon stuck crash-looping (or stopped
             # by the start limit) must pick up the new script too
             if systemctl is-enabled --quiet kerchunkd 2>/dev/null; then
@@ -1679,6 +1705,7 @@ main() {
     # Step 1.7: Sort the courtesy tones, and move the settings that name them
     # while config.ini still has the old numbers throughout
     migrate_courtesy_tones
+    migrate_kerchunk_threshold
     echo ""
 
     # Step 2: Migrate config

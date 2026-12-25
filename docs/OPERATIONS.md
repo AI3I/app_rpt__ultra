@@ -744,8 +744,11 @@ grep idrecording /etc/asterisk/rpt.conf
 sudo systemctl status kerchunkd
 
 # Check logs
-tail -f /var/log/app_rpt.log | grep kerchunk
-tail -f /var/log/kerchunk_stats.log
+tail -f /opt/app_rpt/log/app_rpt.log | grep -i kerchunk
+tail -f /opt/app_rpt/log/kerchunk_stats.log
+
+# The daemon reads the activity log, so archivedir must be set
+grep ^archivedir /etc/asterisk/rpt.conf
 
 # Verify configuration
 grep ^KERCHUNK /opt/app_rpt/config.ini

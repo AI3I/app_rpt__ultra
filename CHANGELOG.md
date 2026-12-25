@@ -4,6 +4,22 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Kerchunking on the recordings page** — Four or more quick keyups in a row on a node's own receiver are marked on the recording where the fourth came, with how many there were, and "Kerchunking only" lists just those. It comes from the activity logs, so it covers past recordings and nodes where `kerchunkd` is off. A reminder played by `kerchunkd` is listed as "kerchunk reminder".
+
+### Fixed
+- **Kerchunk detection counted normal transmissions** — `kerchunkd.sh` relied on app_rpt's "Kerchunks" statistic, which goes up for every unkey that gets a courtesy tone, so in active mode it would have asked people in conversation to identify. It now times each signal on the local receiver from the activity log (`archivedir` required).
+- **Operating modes didn't switch kerchunk detection** — `KERCHUNK_ENABLE` was only read when the daemon started; it and the other settings are now read for every transmission.
+- **The kerchunk reminder could play over someone** — It now waits for a clear channel, and is dropped if someone starts talking.
+
+### Changed
+- **`kerchunkd` is turned on by this upgrade** — Where the service was disabled, `upgrade.sh` enables it once. It only logs unless `KERCHUNK_MODE=active`; `KERCHUNK_ENABLE=0` or `systemctl disable --now kerchunkd` turns it off, and later upgrades leave that alone.
+- **Kerchunk settings** — `KERCHUNK_THRESHOLD` defaults to 4 (`upgrade.sh` changes a stock 3), `KERCHUNK_RESET` (30 seconds of quiet starts the count over) and `KERCHUNK_WARNDELAY` are in `config.ini`, and `KERCHUNK_MIN_DURATION` is gone. In `kerchunk_stats.log`, durations are whole seconds and reminders have their own line.
+
+---
+
 ## [2.0.14] - 2026-12-25
 
 ### Added

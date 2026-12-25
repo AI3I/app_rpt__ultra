@@ -31,7 +31,8 @@
 # The daily .txt activity logs are never listed, but what they say happened during
 # a recording (who was received and for how long, courtesy tones, IDs, tail
 # messages, announcements, links) is listed with it.  Commands are listed
-# without their DTMF digits.
+# without their DTMF digits.  Kerchunking (quick keyups in a row on a node's
+# own receiver) is found in the logs too, whether or not kerchunkd runs there.
 #
 # Where Dire Wolf's atest is installed, each finished PCM recording (.wav, not
 # the older GSM .WAV) is also checked once for 1200 baud AFSK packets, and those
@@ -129,6 +130,33 @@ def name_modes(log, since):
             near = code and clock(stamp) - sent <= 20
             log[i] = (stamp, "MODE", (MODES if stamp >= since else MODES_OLD).get(code, "") if near else "")
 
+QUICK, IN_A_ROW, QUIET = 1, 4, 30   # as kerchunkd.sh counts by default
+
+def kerchunking(log):
+    """[(when, how many)] for each run of quick keyups on the node's own
+    receiver: when it reached IN_A_ROW, and how many there were in all."""
+    runs, count, reached, up, ended = [], 0, None, None, 0
+    def done():
+        if reached:
+            runs.append((reached, count))
+    for stamp, kind, rest in log:
+        if rest != "MAIN" or kind not in ("RXKEY", "RXUNKEY"):
+            continue
+        at = clock(stamp)
+        if kind == "RXKEY":
+            up = at
+        elif up is not None:
+            if at - up > QUICK or up - ended > QUIET:
+                done()
+                count, reached = 0, None
+            if at - up <= QUICK:
+                count += 1
+                if count == IN_A_ROW:
+                    reached = at
+            up, ended = None, at
+    done()
+    return runs
+
 def label(kind, rest):
     """What to call a logged event, or None for one that isn't worth listing."""
     if kind.startswith("DTMF"):
@@ -145,6 +173,8 @@ def label(kind, rest):
     what = what.partition("(")[0]
     if what in ("LOCALPLAY", "PLAYBACK"):
         # Generated files (absolute paths) have no name worth showing
+        if os.path.basename(arg) == "kerchunk_reminder":
+            return "kerchunk reminder"
         if arg.startswith(("/", "|")) or not arg:
             return "announcement"
         return "voice ID" if arg == "voice_id" else os.path.basename(arg).replace("_", " ")
@@ -254,6 +284,14 @@ for node in sorted(os.listdir(root)):
         times, log = activity(ndir, since)
         for entry in entries:
             entry.append(events(entry[0], entry[1], times, log) if log else [])
+        # Each run goes with one recording: the last that began before it was reached
+        entries.sort(key=lambda e: e[0])
+        starts = [clock(e[0]) for e in entries]
+        for at, count in kerchunking(log):
+            i = bisect.bisect_right(starts, at) - 1
+            if i >= 0 and at - starts[i] <= entries[i][1] + 2:
+                text = f"kerchunking: {count} quick keyups"
+                entries[i][4] += [at - starts[i], labels.setdefault(text, len(labels)), 0]
         entries.sort(key=lambda e: (e[2], e[0]))
         nodes[node] = entries
 
