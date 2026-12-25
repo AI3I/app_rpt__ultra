@@ -97,6 +97,55 @@ TIMEMSG=rpt/current_time
 TEMPMSG=wx/temp
 
 # ==============================================================================
+#    Mailbox Settings
+# ==============================================================================
+#
+# Announce waiting mail ("messages for <callsign> ...") as a tail message
+# (values: 0=never, 1=in rotation with other tails, 2=ahead of other tails)
+MAILTAIL=2
+# Days mail is kept before it is removed automatically (0=keep until cleared)
+MAILRETAIN=7
+# Mail: "<to box> <from box> <message 0-9> <epoch> [<digits>]" per line (kept by mailkeeper.sh)
+MAILINDEX=/opt/app_rpt/lib/mailindex.txt
+
+# ==============================================================================
+#    Signal Report Test (*59, sigreport.sh)
+# ==============================================================================
+#
+# The test records the rest of the *59 transmission and plays it back.  To
+# also read out the signal level ("S 9 plus 20 D B"), say how the receiver's
+# RSSI voltage is read: empty = no reading, ads1115 = an ADS1115 ADC on I2C,
+# or any command that prints the RSSI volts.
+SIGREPORT_RSSI=
+# ADS1115: "<I2C bus> <address> <input 0-3>"
+SIGREPORT_ADC="1 0x48 0"
+# Multiplier from the volts the ADC sees to the receiver's RSSI volts (an input
+# divider of 10k over 22k: 1.4545)
+SIGREPORT_DIVIDER=1
+# Two calibration points, "<volts>:<dBm> <volts>:<dBm>", measured on the
+# station with a signal generator (MTR2000 nominal: 0.5:-120 3.5:-40)
+SIGREPORT_CAL="0.5:-120 3.5:-40"
+# The dBm read as S9: -93 above 30 MHz, -73 below (6 dB per S-unit)
+SIGREPORT_S9=-93
+# Seconds app_rpt waits after the user unkeys before playing back (parrottime)
+SIGREPORT_PARROTDELAY=1
+
+# ==============================================================================
+#    Remote Base Settings (Kenwood TM-V71A / TM-D710G via 710.sh)
+# ==============================================================================
+#
+# Private node number of the remote radio's own USB interface, linked by *B7-*B9
+RBNODE=
+# 710.sh from github.com/AI3I/Kenwood (710.py and client710.py beside it)
+RBCTL=/usr/local/bin/710.sh
+# Serial port of the radio's PC port (empty: let 710.sh find the USB cable)
+RBPORT=
+# Side controlled until someone picks one with *B6 (values: A, B)
+RBSIDE=A
+# Apply the standard repeater offset when a frequency is entered (boolean)
+RBAUTOOFFSET=1
+
+# ==============================================================================
 #    Tail Message Settings
 # ==============================================================================
 # Short (3 minutes)
@@ -121,23 +170,27 @@ CTUNK=ct17
 CTSWX=ct21
 # Weather Alert
 CTWXA=ct20
-# Tactical Operations
+# Command Operations (formerly tactical)
 CTTAC=ct22
-# Stealth Operations
+# Secure Operations (formerly stealth)
 CTSTL=ct00
 # Net Operations
 CTNET=ct41
+# Limited Operations (Morse L)
+CTLIM=ct45
+# Service Operations (Morse T)
+CTSVC=ct49
 
 # ==============================================================================
 #    System State Settings
 # ==============================================================================
-# Default Operations
+# Formerly default operations (unused: *C900 is now automatic, SSSTD)
 SSDEF=0
-# Standard Operations
+# Automatic Operations (formerly standard)
 SSSTD=0
-# Daytime Operations
+# Day Operations (formerly daytime)
 SSDAY=0
-# Nighttime Operations
+# Night Operations (formerly nighttime)
 SSNGT=8
 # Net Operations
 SSNET=2
@@ -145,10 +198,14 @@ SSNET=2
 SSSWX=7
 # Weather Alert Operations
 SSWXA=0
-# Tactical Operations
+# Command Operations (formerly tactical)
 SSTAC=0
-# Stealth Operations
+# Secure Operations (formerly stealth)
 SSSTL=9
+# Limited Operations (6: linking and incoming connections off)
+SSLIM=6
+# Service Operations (7: scheduler off)
+SSSVC=7
 
 # ==============================================================================
 #    Weather Alerting System
@@ -173,8 +230,10 @@ RPTCONF=/etc/asterisk/rpt.conf
 # Where to find statekeeper.sh (which minds operations)
 STATEKEEPER=/opt/app_rpt/bin/statekeeper.sh
 # Master configuration tables
+# Autodial slots: "<3-digit slot> <number> <tag ...>" per line (*60)
 AUTODIAL=/opt/app_rpt/lib/autodialers.txt
 CWCHARS=/opt/app_rpt/lib/characters.txt
+# Mailboxes: "<2-digit box> <callsign>" per line (*51-*56)
 MAILBOX=/opt/app_rpt/lib/mailboxes.txt
 MSGTBL=/opt/app_rpt/lib/messagetable.txt
 VOCAB=/opt/app_rpt/lib/vocabulary.txt

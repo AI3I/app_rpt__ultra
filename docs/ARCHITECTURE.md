@@ -71,6 +71,7 @@ chown asterisk:asterisk /home/asterisk
 * * * * *      /opt/app_rpt/bin/idkeeper.sh        # Every minute: Manage ID rotation
 * * * * *      /opt/app_rpt/bin/tailkeeper.sh      # Every minute: Manage tail messages
 * * * * *      /opt/app_rpt/bin/weatheralert.sh    # Every minute: NOAA alert monitoring
+15 * * * *     /opt/app_rpt/bin/mailkeeper.sh purge # Hourly: Expire old mailbox messages
 ```
 
 **How cron scripts work:**

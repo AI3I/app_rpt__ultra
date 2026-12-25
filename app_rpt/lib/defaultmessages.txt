@@ -1,0 +1,25 @@
+# Default messages, built into a message slot only while that slot is empty
+# (msgwriter.sh defaults, run by install.sh and upgrade.sh), so a slot you've
+# recorded or written yourself is never replaced.  To get a default back,
+# empty the slot's file and run the upgrade again.
+#
+# <slot> <words>, read like saymsg.sh: lowercase words come from the _male
+# vocabulary, anything with capitals or digits is spelled out.
+#
+# Demonstration messages (*54 + message + mailbox, after the callsign)
+25 is one sexy ham radio operator
+26 is a bozo
+27 is grouchy today
+28 congratulations
+29 is net control
+# Mailbox messages (*51 + to + from + message, optionally followed by digits)
+40 please call me
+41 call me at
+42 call me on
+43 call me on node
+44 call me tonight
+45 call me tomorrow
+46 please call home
+47 meet me on the net tonight
+48 club meeting tonight
+49 thank_you

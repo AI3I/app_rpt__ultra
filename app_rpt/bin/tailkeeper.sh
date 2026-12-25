@@ -61,6 +61,13 @@ if [[ "$ENABLETAIL" != "1" ]]; then
     exit 0
 fi
 
+# Waiting mail (built by mailkeeper.sh): ahead of the other tails, or in
+# rotation with them, as MAILTAIL says.
+mailwaiting=$(pick_existing "$SNDTAIL/mail_waiting.ulaw")
+if [[ -n "$mailwaiting" ]] && [[ "${MAILTAIL:-0}" == "2" ]]; then
+    set_tail "$mailwaiting"
+fi
+
 # Tail message: the configured slot, or a random recorded slot (1-9) when rotating
 if [[ "$ROTATETMSG" == "0" ]]; then
     tailmsg=$(pick_existing "$SOUNDS/tails/tail_message_${TAILMSG}.ulaw")
@@ -76,6 +83,7 @@ candidates=()
 [[ "$ENABLETIME" == "1" ]] && candidates+=("$SOUNDS/${TIMEMSG}.ulaw")
 [[ "$ENABLETEMP" == "1" ]] && candidates+=("$SOUNDS/${TEMPMSG}.ulaw")
 [[ -n "$tailmsg" ]] && candidates+=("$tailmsg")
+[[ -n "$mailwaiting" ]] && [[ "${MAILTAIL:-0}" == "1" ]] && candidates+=("$mailwaiting")
 
 if [[ ${#candidates[@]} -gt 0 ]]; then
     set_tail "$(pick_existing "${candidates[@]}")"

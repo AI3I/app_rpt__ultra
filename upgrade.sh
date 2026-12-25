@@ -643,6 +643,7 @@ update_lib_files() {
         "messagetable.txt"
         "vocabulary.txt"
         "characters.txt"
+        "defaultmessages.txt"
     )
 
     # Files that should be preserved (user-managed)
@@ -730,6 +731,17 @@ install_recordings_page() {
     install -o asterisk -g asterisk -m 644 "$REPO_DIR/app_rpt/www/recordings/index.html" /opt/asterisk/index.html
     log_info "Recordings page installed: /opt/asterisk/index.html"
 
+    # Hubs only: recordkeeper.sh decodes AFSK packets with Dire Wolf's atest.
+    # Only its tools are used; the package leaves its service disabled.
+    if ! grep -q '^FETCHLOCAL=1' "$INSTALL_BASE/config.ini" 2>/dev/null &&
+        ! command -v atest &>/dev/null && command -v apt-get &>/dev/null; then
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends direwolf &>/dev/null; then
+            log_info "Dire Wolf installed: packets in recordings are decoded on the recordings page"
+        else
+            log_warn "Could not install direwolf; the recordings page won't show packets"
+        fi
+    fi
+
     if [[ -d /etc/apache2/conf-available ]] && [[ -f "$REPO_DIR/app_rpt__ultra-recordings.conf" ]]; then
         install -o root -g root -m 644 "$REPO_DIR/app_rpt__ultra-recordings.conf" \
             /etc/apache2/conf-available/app_rpt__ultra-recordings.conf
@@ -752,6 +764,275 @@ install_recordings_page() {
         fi
     fi
     log_success "Recordings page ready"
+}
+
+# Append a block of extensions_custom.conf.example (from the line matching
+# $1 up to, not including, the line matching $2) to the live dialplan and to
+# the hub's per-node copies (backups/<node>/extensions.conf, which children
+# pull), unless context [$3] is already there.
+add_dialplan_block() {
+    local start="$1" stop="$2" context="$3" label="$4" ext block live_changed=0
+    local ext_src="$REPO_DIR/asterisk/extensions_custom.conf.example"
+    local -a files=(/etc/asterisk/custom/extensions.conf)
+    [[ -f "$ext_src" ]] || return 0
+    for ext in "$BACKUP_BASE"/*/extensions.conf; do
+        [[ "$(basename "$(dirname "$ext")")" =~ ^[0-9]+$ ]] && files+=("$ext")
+    done
+    block=$(sed -n "/$start/,/$stop/p" "$ext_src" | sed '$d' | sed "s|/opt/app_rpt|$INSTALL_BASE|g")
+    [[ -n "$block" ]] || return 0
+    for ext in "${files[@]}"; do
+        [[ -f "$ext" ]] || continue
+        grep -q "^\[$context\]" "$ext" && continue
+        printf '\n%s\n' "$block" >>"$ext"
+        log_info "$label dialplan contexts added to $ext"
+        [[ "$ext" == /etc/asterisk/custom/extensions.conf ]] && live_changed=1
+    done
+    if [[ $live_changed -eq 1 ]]; then
+        asterisk -rx "dialplan reload" &>/dev/null || true
+    fi
+    return 0
+}
+
+# Add rpt.conf.example's [functions] lines matching $2 to the live rpt.conf
+# and the hub's per-node copies, after the line matching $3 (or at the end
+# of [functions]).  A file whose [functions] already has a key matching $1
+# is left alone, with a warning unless it already has these lines ($4).
+add_rpt_functions() {
+    local keys="$1" lines="$2" after="$3" mine="$4" label="$5" f ins live_changed=0
+    local -a files=(/etc/asterisk/rpt.conf)
+    ins=$(grep -E "$lines" "$REPO_DIR/asterisk/rpt.conf.example" | sed "s|/opt/app_rpt|$INSTALL_BASE|g")
+    [[ -n "$ins" ]] || return 0
+    for f in "$BACKUP_BASE"/*/rpt.conf; do
+        [[ "$(basename "$(dirname "$f")")" =~ ^[0-9]+$ ]] && files+=("$f")
+    done
+    for f in "${files[@]}"; do
+        [[ -f "$f" ]] || continue
+        if awk -v k="$keys" '/^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && $0 ~ k { found = 1 } END { exit !found }' "$f"; then
+            grep -q "$mine" "$f" ||
+                log_warn "$f already defines $label keys in [functions]; add them by hand (see docs/OPERATIONS.md)"
+            continue
+        fi
+        awk -v ins="$ins" -v after="$after" '
+            /^\[/ { if (infn && !done) { print ins; done = 1 } infn = ($0 ~ /^\[functions\]/) }
+            { print }
+            infn && !done && after != "" && $0 ~ after { print ins; done = 1 }
+            END { if (infn && !done) print ins }
+        ' "$f" >"$f.fntmp" && cat "$f.fntmp" >"$f" && rm -f "$f.fntmp"
+        log_info "$label commands added to $f"
+        [[ "$f" == /etc/asterisk/rpt.conf ]] && live_changed=1
+    done
+    if [[ $live_changed -eq 1 ]] && asterisk -rx "core show version" &>/dev/null; then
+        asterisk -rx "module reload app_rpt.so" &>/dev/null ||
+            log_warn "app_rpt reload failed; $label commands work after Asterisk restarts"
+    fi
+    return 0
+}
+
+# The shipped example mailboxes were 3-digit (000, 999) before boxes became
+# 2-digit.  An untouched example file is replaced; a file with real 3-digit
+# boxes is left alone with a warning, since only the operator can renumber it.
+migrate_mailboxes() {
+    local f="$INSTALL_BASE/lib/mailboxes.txt"
+    [[ -f "$f" ]] || return 0
+    if [[ "$(grep -v '^[[:space:]]*$' "$f")" == $'000 MYC4LL\n999 URC4LL' ]]; then
+        cp "$REPO_DIR/app_rpt/lib/mailboxes.txt" "$f"
+        chown asterisk:asterisk "$f"
+        log_info "mailboxes.txt: example boxes renumbered to 2 digits (00, 99)"
+    elif grep -qE '^[0-9]{3}[[:space:]]' "$f"; then
+        log_warn "$f has 3-digit mailboxes; mailboxes are now 2 digits (00-99), so renumber them or they can't be used"
+    fi
+    return 0
+}
+
+# Stock ASL [functions] carry app_rpt's own remote base commands (B01=remote,140
+# ... B91234=remote,99,...).  They only work on a node that is itself an
+# app_rpt remote base; app_rpt rejects them from a repeater's radio or a link.
+# They also make *B (remotebase.sh) unreachable, so drop them, but only when
+# every B key in [functions] is one of them, leaving custom B commands alone.
+drop_stock_remote_functions() {
+    local f
+    local -a files=(/etc/asterisk/rpt.conf)
+    for f in "$BACKUP_BASE"/*/rpt.conf; do
+        [[ "$(basename "$(dirname "$f")")" =~ ^[0-9]+$ ]] && files+=("$f")
+    done
+    for f in "${files[@]}"; do
+        [[ -f "$f" ]] || continue
+        awk '/^\[/ { infn = ($0 ~ /^\[functions\]/) }
+             infn && /^B/ { b++; if ($0 ~ /^B[0-9]+[[:space:]]*=[[:space:]]*remote,/) r++ }
+             END { exit !(b > 0 && b == r) }' "$f" || continue
+        awk '/^\[/ { infn = ($0 ~ /^\[functions\]/) }
+             !(infn && /^B[0-9]+[[:space:]]*=[[:space:]]*remote,/)' "$f" >"$f.fntmp" &&
+            cat "$f.fntmp" >"$f" && rm -f "$f.fntmp"
+        log_info "Removed app_rpt's stock remote base commands (B..=remote) from $f; *B is the remote base now"
+    done
+    return 0
+}
+
+# The stock *A dialed straight into [pbx].  Point it at [autopatch], which
+# reads the number back, remembers it for *AA and then goes to [pbx]; only
+# the stock line is changed, and only once [autopatch] is in the dialplan.
+migrate_autopatch_function() {
+    local f new stock='^A=autopatchup,context=pbx,noct=1,farenddisconnect=1,dialtime=300000,quiet=0'
+    local -a files=(/etc/asterisk/rpt.conf)
+    grep -q '^\[autopatch\]' /etc/asterisk/custom/extensions.conf 2>/dev/null || return 0
+    for f in "$BACKUP_BASE"/*/rpt.conf; do
+        [[ "$(basename "$(dirname "$f")")" =~ ^[0-9]+$ ]] && files+=("$f")
+    done
+    for f in "${files[@]}"; do
+        [[ -f "$f" ]] && grep -qE "$stock" "$f" || continue
+        new=$(grep -m1 -E '^A=autopatchup,context=autopatch' "$REPO_DIR/asterisk/rpt.conf.example" | sed 's/[\/&]/\\&/g')
+        [[ -n "$new" ]] || return 0
+        sed -i -E "s/${stock}[[:space:]]*(;.*)?$/$new/" "$f"
+        if grep -q '^A=autopatchup,context=autopatch' "$f"; then
+            log_info "*A now reads the number back and *AA redials ($f)"
+        else
+            log_warn "Could not point *A at [autopatch] in $f; *A still dials without a readback"
+            continue
+        fi
+        [[ "$f" == /etc/asterisk/rpt.conf ]] && asterisk -rx "module reload app_rpt.so" &>/dev/null
+    done
+    return 0
+}
+
+# Operating modes are numbered automatic *C900, then day, night, net, command,
+# limited, service, secure, the weather alerts, LiTZ, clock and the readback
+# (*C912), and named for what the readback says.  An rpt.conf whose
+# *C900-*C919 are all statekeeper.sh commands gets the new block; its macros
+# that mirror them (90NN=*C9NN#) and the schedule entries that run those
+# macros are moved to the new numbers by mode name.  Anything else in that
+# range is left alone, with a warning, since only the operator knows it.
+mode_alias() {
+    case "$1" in
+    default | full | standard) echo automatic ;;
+    daytime) echo day ;;
+    nighttime) echo night ;;
+    tactical) echo command ;;
+    stealth | off) echo secure ;;
+    *) echo "$1" ;;
+    esac
+}
+
+renumber_mode_functions() {
+    local f n name newnum remap ins_fn ins_mac
+    local -A newpos=()
+    local -a files=(/etc/asterisk/rpt.conf)
+    local ex="$REPO_DIR/asterisk/rpt.conf.example"
+    ins_fn=$(grep -E '^C9[01][0-9]=cmd,sudo .*statekeeper\.sh ' "$ex" | sed "s|/opt/app_rpt|$INSTALL_BASE|g")
+    ins_mac=$(grep -E '^90[01][0-9]=\*C9[01][0-9]#' "$ex")
+    [[ -n "$ins_fn" ]] || return 0
+    while read -r n name; do newpos[$name]=$n; done < <(sed -nE 's/^C9([01][0-9])=cmd,sudo .*statekeeper\.sh ([a-z]+).*/\1 \2/p' "$ex")
+    for f in "$BACKUP_BASE"/*/rpt.conf; do
+        [[ "$(basename "$(dirname "$f")")" =~ ^[0-9]+$ ]] && files+=("$f")
+    done
+    for f in "${files[@]}"; do
+        [[ -f "$f" ]] || continue
+        # Already the new layout?
+        if diff -q <(grep -E '^C9[01][0-9]=' "$f" | sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//') \
+            <(sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//' <<<"$ins_fn") &>/dev/null; then
+            continue
+        fi
+        if awk '/^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && /^C9[01][0-9][[:space:]]*=/ && !/statekeeper\.sh/ { bad = 1 } END { exit !bad }' "$f"; then
+            log_warn "$f has its own commands among *C900-*C919; operating mode commands not renumbered (see docs/OPERATIONS.md)"
+            continue
+        fi
+        remap=""
+        while read -r n name; do
+            name=$(mode_alias "$name")
+            [[ -n "${newpos[$name]:-}" ]] && remap+="$n:${newpos[$name]} "
+        done < <(sed -nE 's/^C9([01][0-9])[[:space:]]*=[[:space:]]*cmd,sudo .*statekeeper\.sh ([a-z]+).*/\1 \2/p' "$f")
+        awk -v fn="$ins_fn" -v mac="$ins_mac" -v remap="$remap" '
+            BEGIN { n = split(remap, r, " "); for (i = 1; i <= n; i++) { split(r[i], kv, ":"); map[kv[1]] = kv[2] } }
+            /^\[/ { sect = $0 }
+            sect ~ /^\[functions\]/ && /^C9[01][0-9][[:space:]]*=/ { if (!fdone) { print fn; fdone = 1 } next }
+            sect ~ /^\[macro\]/ && /^90[01][0-9][[:space:]]*=[[:space:]]*\*C9[01][0-9]#/ {
+                if (substr($0, 3, 2) == substr($0, match($0, /C9/) + 2, 2)) { if (!mdone) { print mac; mdone = 1 } next }
+            }
+            sect ~ /^\[schedule\]/ && /^90[01][0-9][[:space:]]*=/ {
+                k = substr($0, 3, 2); if (k in map) { $0 = "90" map[k] substr($0, 5) }
+            }
+            { print }
+        ' "$f" >"$f.fntmp" && cat "$f.fntmp" >"$f" && rm -f "$f.fntmp"
+        log_info "Operating mode commands renumbered in $f: *C900 automatic, *C901 day, *C902 night, *C903 net, *C904 command, *C905 limited, *C906 service, *C907 secure, *C908-*C909 weather alerts, *C910 LiTZ, *C911 clock, *C912 mode readback"
+        [[ "$f" == /etc/asterisk/rpt.conf ]] && asterisk -rx "module reload app_rpt.so" &>/dev/null
+    done
+    return 0
+}
+
+# Mailboxes, demonstration messages, version readback and autodial (*51-*57,
+# *60) and the remote base (*B): the mail purge cron job, their dialplan
+# contexts and rpt.conf functions, each added only when missing.
+install_new_features() {
+    local cron_line="15 * * * *     $INSTALL_BASE/bin/mailkeeper.sh purge >/dev/null 2>&1"
+    local boot_line="@reboot        sleep 90 && $INSTALL_BASE/bin/statekeeper.sh reassert >/dev/null 2>&1"
+    local s
+    local current
+
+    if [[ "$DRY_RUN" == true ]]; then
+        log_info "[DRY RUN] Would add the mailkeeper.sh cron job, mailbox/demo/autodial/autopatch/pad test/remote base dialplan contexts, *51-*60, *A readback and *B"
+        return 0
+    fi
+
+    migrate_mailboxes
+    mkdir -p "$INSTALL_BASE/lib/say"
+
+    # [ctwriter] passed the literal text {$EXTEN}, so *C60 always failed
+    local ext
+    for ext in /etc/asterisk/custom/extensions.conf "$BACKUP_BASE"/*/extensions.conf; do
+        [[ -f "$ext" ]] && grep -qF 'ctwriter.sh {$EXTEN}' "$ext" || continue
+        sed -i 's|ctwriter.sh {\$EXTEN}|ctwriter.sh ${EXTEN}|' "$ext"
+        [[ "$ext" == /etc/asterisk/custom/extensions.conf ]] && asterisk -rx "dialplan reload" &>/dev/null
+        log_info "Fixed the [ctwriter] dialplan context in $ext (*C60 now gets its digits)"
+    done
+    chown asterisk:asterisk "$INSTALL_BASE/lib/say"
+
+    current=$(crontab -u asterisk -l 2>/dev/null || true)
+    if ! grep -qF "$INSTALL_BASE/bin/mailkeeper.sh" <<<"$current"; then
+        if printf '%s\n%s\n' "$current" "$cron_line" | crontab -u asterisk -; then
+            log_info "Cron job added: mailkeeper.sh purge (hourly)"
+        else
+            log_warn "Could not add the mailkeeper.sh cron job; old mail won't expire"
+        fi
+    fi
+
+    current=$(crontab -u asterisk -l 2>/dev/null || true)
+    if ! grep -qF "statekeeper.sh reassert" <<<"$current"; then
+        if printf '%s\n%s\n' "$current" "$boot_line" | crontab -u asterisk -; then
+            log_info "Cron job added: statekeeper.sh reassert at boot (puts the operating mode back)"
+        else
+            log_warn "Could not add the statekeeper.sh boot job; after a reboot the control state is 0 until the next mode change"
+        fi
+    fi
+
+    # Operating mode profiles: add any that are missing, never replace one
+    # the operator has edited
+    mkdir -p "$INSTALL_BASE/lib/states"
+    for s in "$REPO_DIR"/app_rpt/lib/states/*; do
+        [[ -e "$INSTALL_BASE/lib/states/$(basename "$s")" ]] && continue
+        cp "$s" "$INSTALL_BASE/lib/states/"
+        log_info "Operating mode profile added: lib/states/$(basename "$s")"
+    done
+    chown -R asterisk:asterisk "$INSTALL_BASE/lib/states"
+
+    add_dialplan_block '^; Mailboxes & Demonstration' '^; Autodial' mailwriter "Mailbox and demonstration"
+    add_dialplan_block '^; Autodial' '^; Autopatch Readback' autodial "Autodial"
+    add_dialplan_block '^; Autopatch Readback' '^; Touch-Tone pad test' autopatch "Autopatch readback and redial"
+    add_dialplan_block '^; Touch-Tone pad test' '^; Remote Base' padtest "Touch-Tone pad test"
+    add_dialplan_block '^; Remote Base' '^; Courtesy Tone Management' remotebase "Remote base"
+    add_rpt_functions '^5[1-4][[:space:]]*=' '^5[1-4]=autopatchup,context=(mail|demo)' '^50[[:space:]]*=' \
+        'context=mailwriter' "Mailbox and demonstration (*51-*54)"
+    add_rpt_functions '^5[5-7][[:space:]]*=' '^5[5-7]=' '^54[[:space:]]*=' \
+        'mailkeeper.sh list' "Who has mail, mail preview and version (*55-*57)"
+    add_rpt_functions '^60[[:space:]]*=' '^60=autopatchup,context=autodial' '^57[[:space:]]*=' \
+        'context=autodial' "Autodial (*60)"
+    add_rpt_functions '^5[89][[:space:]]*=' '^5[89]=' '^57[[:space:]]*=' \
+        'context=padtest' "Pad test and signal report (*58, *59)"
+    migrate_autopatch_function
+    renumber_mode_functions
+    drop_stock_remote_functions
+    add_rpt_functions '^B' '^B=autopatchup,context=remotebase' '^D[[:space:]]*=' \
+        'context=remotebase' "Remote base (*B)"
+    log_success "Mailboxes, demonstration messages, readbacks, pad test, signal report, autodial, autopatch readback and remote base commands ready"
+    return 0
 }
 
 # ==============================================================================
@@ -988,7 +1269,8 @@ validate_installation() {
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh"
+        "weatherkeeper.sh" "wireless.sh" "mailkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "saymsg.sh" "autodialer.sh" "sigreport.sh"
     )
 
     for script in "${required_scripts[@]}"; do
@@ -1310,6 +1592,13 @@ main() {
     # Step 4.2: Recording format, recordings page and its cron job
     migrate_archive_format
     install_recordings_page
+    install_new_features
+    # Reloads above put app_rpt's control state back to 0; restore the mode's
+    if [[ "$DRY_RUN" == false ]] && asterisk -rx "core show version" &>/dev/null; then
+        sudo -u asterisk "$INSTALL_BASE/bin/statekeeper.sh" reassert &>/dev/null &&
+            log_info "Operating mode reasserted: $(cat "$INSTALL_BASE/lib/last_state_"* 2>/dev/null | head -1 || echo standard)" ||
+            log_warn "statekeeper.sh reassert failed; the control state stays 0 until the next mode change"
+    fi
     echo ""
 
     # Step 4.5: Sync sound files from repo (skips user dirs: ids/ tails/ custom/)
@@ -1322,6 +1611,18 @@ main() {
                     cp -r "$sounds_src/$subdir/." "$AST_SOUNDS_RP/$subdir/"
                 fi
             done
+            # The repo's rpt/current_time and rpt/current_date are empty
+            # placeholders; rebuild them now rather than leave *81, *82 and the
+            # date announcement silent until the next minute or midnight.
+            sudo -u asterisk "$INSTALL_BASE/bin/timekeeper.sh" &>/dev/null || true
+            sudo -u asterisk "$INSTALL_BASE/bin/datekeeper.sh" &>/dev/null ||
+                log_warn "datekeeper.sh failed; the date announcement is silent until midnight"
+            # Canned mailbox and demonstration messages, only into empty slots
+            if built=$(sudo -u asterisk "$INSTALL_BASE/bin/msgwriter.sh" defaults 2>/dev/null); then
+                log_info "${built}"
+            else
+                log_warn "msgwriter.sh defaults failed; empty mailbox and demonstration slots stay empty"
+            fi
             log_success "Sound files synced"
         fi
     else

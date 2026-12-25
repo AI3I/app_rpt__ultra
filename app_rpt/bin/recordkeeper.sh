@@ -28,7 +28,15 @@
 # archiving on are listed even before any of their recordings arrive.
 # Runs every minute from cron.  Only hubs hold an archive worth browsing
 # (children upload theirs nightly via datadumper.sh), so children exit here.
-# The daily .txt activity logs are never listed.
+# The daily .txt activity logs are never listed, but what they say happened during
+# a recording (who was received and for how long, courtesy tones, IDs, tail
+# messages, announcements, links) is listed with it.  Commands are listed
+# without their DTMF digits.
+#
+# Where Dire Wolf's atest is installed, each finished PCM recording (.wav, not
+# the older GSM .WAV) is also checked once for 1200 baud AFSK packets, and those
+# with a valid checksum are listed with it.  Results are kept in
+# ${BASEDIR}/lib/packets.json; a backlog is worked off a little every minute.
 
 source "%%BASEDIR%%/bin/common.sh"
 set -euo pipefail
@@ -40,10 +48,10 @@ if [[ -z "${RECORDDIR:-}" ]] || [[ ! -d "$RECORDDIR" ]]; then
     exit 1
 fi
 
-if ! err=$(python3 -I - "$RECORDDIR" "${BACKUPDIR:-}" "${MYNODE:-}" <<'PY' 2>&1
-import json, os, re, struct, sys, time
+if ! err=$(python3 -I - "$RECORDDIR" "${BACKUPDIR:-}" "${MYNODE:-}" "$BASEDIR/lib/packets.json" "$BASEDIR/lib/renumbered.json" <<'PY' 2>&1
+import bisect, calendar, json, os, re, shutil, struct, subprocess, sys, time
 
-root, backups, home = sys.argv[1], sys.argv[2], sys.argv[3]
+root, backups, home, cachefile, renumfile = sys.argv[1:6]
 out = os.path.join(root, "recordings.json")
 
 def seconds(path, size):
@@ -66,6 +74,142 @@ def seconds(path, size):
             return round(clen / rate, 1) if rate else None
         pos += 8 + clen + (clen & 1)
     return None
+
+ATEST = shutil.which("atest")
+BUDGET = 20     # seconds of decoding per run, so runs never overlap
+SETTLED = 15    # seconds without a write before a recording counts as finished
+
+def tool(cmd, text=""):
+    out = subprocess.run(cmd, input=text, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         timeout=15, encoding="utf-8", errors="replace").stdout
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", out)    # color codes
+
+def packets(path):
+    """[[packet, line of its meaning, ...], ...] for the packets with a valid
+    checksum in a recording, as Dire Wolf's atest and decode_aprs print them."""
+    found = []
+    try:
+        for raw in re.findall(r"^\[\d+\] (.+)$", tool([ATEST, "-B", "1200", path]), re.M):
+            lines = [l.strip() for l in tool(["decode_aprs"], raw + "\n").splitlines()]
+            found.append([re.sub(r"(<0x0[ad]>)+$", "", raw)] + [l for l in lines if l and l != raw])
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return found
+
+TELEMETRY = {"UNKEY": "courtesy tone", "LINKUNKEY": "courtesy tone", "ID": "voice ID",
+             "IDTALKOVER": "CW ID", "TAILMSG": "tail message", "ARB_ALPHA": "status readback",
+             "COMPLETE": "command complete", "REMALREADY": "already linked", "PAGE": "page",
+             "CONNECTED": "linked", "REMDISC": "unlinked", "CONNFAIL": "link failed",
+             "PROC": "autopatch", "TERM": "autopatch ended"}
+
+# What *C9xx selects, before and since 2.0.13 renumbered the modes
+MODES_OLD = dict(zip(range(900, 909), ("automatic", "automatic", "day", "night", "command", "secure",
+                                       "severe weather", "weather alert", "net")))
+MODES = dict(zip(range(900, 910), ("automatic", "day", "night", "net", "command", "limited", "service",
+                                   "secure", "weather alert", "severe weather")))
+# When each node was renumbered, YYYYMMDDHHMMSS; a node not in the file yet
+# (the first run after the upgrade) counts as renumbered now
+try:
+    with open(renumfile) as f:
+        renumbered = json.load(f)
+except (OSError, ValueError):
+    renumbered = {}
+known = set(renumbered)
+
+def name_modes(log, since):
+    """Put the mode into each mode change, from the *C9xx command just before it.
+    Changes made without one (at boot, by a weather alert) stay unnamed."""
+    keys, code, sent = "", None, 0
+    for i, (stamp, kind, rest) in enumerate(log):
+        if kind == "DTMF" and not rest.startswith("("):     # "(M)" repeats each digit
+            keys = keys[-5:] + rest[-1:]
+            if re.fullmatch(r"\*C9\d\d#", keys):
+                code, sent = int(keys[2:5]), clock(stamp)
+        elif kind == "TELEMETRY" and rest.endswith("LOCALPLAY,rpt/change_over"):
+            near = code and clock(stamp) - sent <= 20
+            log[i] = (stamp, "MODE", (MODES if stamp >= since else MODES_OLD).get(code, "") if near else "")
+
+def label(kind, rest):
+    """What to call a logged event, or None for one that isn't worth listing."""
+    if kind.startswith("DTMF"):
+        return "command"     # scheduled macros are logged as DTMF too
+    if kind == "STARTUP":
+        return "controller started"
+    if kind == "MODE":
+        return "mode change" + (": " + rest if rest else "")
+    if kind != "TELEMETRY":
+        return None
+    what, _, arg = rest.partition(",")[2].partition(",")
+    if what == "UNKEY*":
+        return None     # logged with every unkey, whatever follows it
+    what = what.partition("(")[0]
+    if what in ("LOCALPLAY", "PLAYBACK"):
+        # Generated files (absolute paths) have no name worth showing
+        if arg.startswith(("/", "|")) or not arg:
+            return "announcement"
+        return "voice ID" if arg == "voice_id" else os.path.basename(arg).replace("_", " ")
+    name = TELEMETRY.get(what, what.lower().replace("_", " "))
+    return name + " " + arg if what in ("CONNECTED", "REMDISC", "CONNFAIL") and arg else name
+
+def clock(s):
+    """YYYYMMDDHHMMSS as seconds.  File names and logs share Asterisk's zone,
+    whichever that was, so they're only ever compared with each other."""
+    return calendar.timegm((int(s[:4]), int(s[4:6]), int(s[6:8]), int(s[8:10]), int(s[10:12]), int(s[12:14])))
+
+def activity(ndir, since):
+    """Everything in a node's activity logs: [times], [(kind, rest)]."""
+    log = []
+    for name in sorted(os.listdir(ndir)):
+        if re.fullmatch(r"\d{8}\.txt", name):
+            try:
+                with open(os.path.join(ndir, name), errors="replace") as f:
+                    log += re.findall(r"^(\d{14}),(RXKEY|RXUNKEY|DTMF|STARTUP|TELEMETRY)\b,?(.*)$", f.read(), re.M)
+            except OSError:
+                pass
+    log.sort(key=lambda e: e[0])
+    name_modes(log, since)
+    return [e[0] for e in log], log
+
+labels = {}     # label -> its number in the "labels" list
+
+def events(name, secs, times, log):
+    """[second, label number, duration, ...] for one recording."""
+    start = clock(name)
+    out, open_rx, dtmf = [], {}, -99
+    i = bisect.bisect_left(times, name[:14])
+    # The key-up that started a recording can be logged the second before
+    while i and log[i - 1][1] == "RXKEY" and start - clock(times[i - 1]) <= 1:
+        i -= 1
+    for stamp, kind, rest in log[i:]:
+        at = max(0, clock(stamp) - start)
+        if at > secs + 1:
+            break
+        if kind == "RXKEY":
+            open_rx[rest] = len(out)
+            out.append([at, "Local RX" if rest == "MAIN" else "RX from " + rest, max(0, round(secs) - at)])
+        elif kind == "RXUNKEY":
+            if rest in open_rx:
+                rx = out[open_rx.pop(rest)]
+                rx[2] = at - rx[0]
+        else:
+            text = label(kind, rest)
+            if kind == "DTMF":
+                new, dtmf = at - dtmf > 5, at
+                if not new:
+                    continue
+            if text:
+                out.append([at, text, 0])
+    return [v for at, text, dur in out for v in (at, labels.setdefault(text, len(labels)), dur)]
+
+cache, fresh, seen = {}, False, set()
+if ATEST:
+    os.nice(10)
+    try:
+        with open(cachefile) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        pass
+pending = []    # (mtime, key, size, path, entry), decoded newest first
 
 nodes = {}
 # Nodes with archiving on in the hub's copy of their rpt.conf
@@ -95,17 +239,49 @@ for node in sorted(os.listdir(root)):
         except OSError:
             continue  # purged or renamed while we looked
         if secs is not None:
-            entries.append([name, secs, int(st.st_mtime - secs)])
+            entry = [name, secs, int(st.st_mtime - secs), []]
+            entries.append(entry)
+            if ATEST and name.endswith(".wav"):
+                key = node + "/" + name
+                seen.add(key)
+                hit = cache.get(key)
+                if hit and hit[0] == st.st_size:
+                    entry[3] = hit[1]
+                elif time.time() - st.st_mtime > SETTLED:
+                    pending.append((st.st_mtime, key, st.st_size, path, entry))
     if entries:
+        since = renumbered.setdefault(node, time.strftime("%Y%m%d%H%M%S"))
+        times, log = activity(ndir, since)
+        for entry in entries:
+            entry.append(events(entry[0], entry[1], times, log) if log else [])
         entries.sort(key=lambda e: (e[2], e[0]))
         nodes[node] = entries
 
+if renumbered.keys() - known:
+    with open(renumfile + ".tmp", "w") as f:
+        json.dump(renumbered, f)
+    os.replace(renumfile + ".tmp", renumfile)
+
+stop = time.monotonic() + BUDGET
+for _, key, size, path, entry in sorted(pending, key=lambda p: p[0], reverse=True):
+    if time.monotonic() > stop:
+        break
+    found = packets(path)
+    cache[key] = [size, found]
+    fresh = True
+    entry[3] = found
+
+if ATEST and (fresh or cache.keys() - seen):
+    with open(cachefile + ".tmp", "w") as f:
+        json.dump({k: v for k, v in cache.items() if k in seen}, f, separators=(",", ":"))
+    os.replace(cachefile + ".tmp", cachefile)
+
 nodes = dict(sorted(nodes.items(), key=lambda kv: int(kv[0])))
-body = {"nodes": nodes, "home": home}
+body = {"nodes": nodes, "home": home, "labels": list(labels)}
 try:
     with open(out) as f:
         old = json.load(f)
-    if old.get("nodes") == nodes and old.get("home") == home:
+    if all(old.get(k) == v for k, v in body.items()):
         sys.exit(0)  # unchanged: keep the file (and its "updated" time)
 except (OSError, ValueError):
     pass

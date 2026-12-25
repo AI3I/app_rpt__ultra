@@ -18,227 +18,238 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 
+#    PURPOSE:  Operating modes, after the RC-850's macro sets.  Each mode is a
+#    profile in lib/states/<mode>.conf that sets everything the mode owns
+#    (control state, telemetry, IDs, tails, courtesy tones, ...), so the
+#    repeater ends up the same whichever mode it came from.  Weather alerts
+#    are overlays: applied on top of the base mode and removed with
+#    "restore", which returns to the base mode.  See lib/states/README.
+#
+#    An app_rpt reload puts the control state back to 0 and undoes the
+#    cop,33/34 and cop,15/16 settings, so they are applied after the reload,
+#    and "reassert" (run by reload_app_rpt in common.sh and at boot) applies
+#    them again after any other reload.
+#
+#    USAGE:
+#      statekeeper.sh <mode> [trigger]   Change mode: automatic, day, night,
+#                                        net, command, limited, service, secure,
+#                                        weatheralert, severeweather
+#                                        (older names default, full, standard, daytime,
+#                                        nighttime, tactical, stealth still work). (trigger is logged: manual,
+#                                        scheduled, nws_alert:..., ...)
+#      statekeeper.sh restore [trigger]  Remove a weather overlay, back to the base mode
+#      statekeeper.sh reassert           Apply the current mode's control state,
+#                                        telemetry and scheduler again (silent)
+#      statekeeper.sh reapply            Apply the whole current mode again, silently
+#                                        (after configkeeper.sh replaces rpt.conf)
+#      statekeeper.sh status             Say the current mode (*C912)
+#      statekeeper.sh litzalert|clock    Events, not modes: LiTZ alert, grandfather clock
+
 set -euo pipefail
 source "%%BASEDIR%%/bin/common.sh"
-sourcefile="$CONFIG_FILE"
 
-# State history logging
+STATES="${BASEDIR}/lib/states"
 STATE_HISTORY_LOG="${BASEDIR}/log/state_history.log"
-LAST_STATE_FILE="${BASEDIR}/lib/last_state_${MYNODE}"
+LAST_STATE_FILE="${BASEDIR}/lib/last_state_${MYNODE}"  # what the repeater is in now
+BASE_FILE="${BASEDIR}/lib/base_state_${MYNODE}"        # base mode
+OVERLAY_FILE="${BASEDIR}/lib/overlay_state_${MYNODE}"  # weather overlay, if any
 
-# Get previous state
-PREVIOUS_STATE=$(cat "$LAST_STATE_FILE" 2>/dev/null || echo "unknown")
+KEYS=(SAY ANNOUNCE CONTROLSTATE TELEMETRY SCHEDULER SEVEREWEATHER SPECIALID
+    KERCHUNK_ENABLE ENABLETIME ENABLETEMP VOICEID TAILMESSAGES TAILTIME
+    COURTESYTONES UNLINKEDCT LINKUNKEYCT REMOTECT REMOTETX REMOTEMON)
 
-# Function to log state transitions
-log_state_change() {
-    local new_state="$1"
-    local trigger="${2:-manual}"  # manual, scheduled, nws_alert, etc.
-
-    # Format: Timestamp, Previous_State, New_State, Trigger, Node
-    echo "$(date '+%Y-%m-%d %H:%M:%S'), ${PREVIOUS_STATE}, ${new_state}, ${trigger}, ${MYNODE}" >> "$STATE_HISTORY_LOG"
-
-    # Update last state file
-    echo "$new_state" > "$LAST_STATE_FILE"
+fail() {
+    log_error "Operating mode: $*"
+    ast_play rpt/program_error
+    exit 1
 }
 
-# Validate input argument
-readonly VALID_MODES="default standard litzalert severeweather weatheralert tactical stealth daytime nighttime net clock"
-if [[ -z "${1:-}" ]]; then
-    die_with_error "No mode specified. Valid modes: $VALID_MODES"
-fi
+# Modes are named for what they say; older rpt.conf lines, schedules and
+# saved states use the earlier names.
+mode_name() {
+    case "$1" in
+    default | full | standard) echo automatic ;;
+    daytime) echo day ;;
+    nighttime) echo night ;;
+    tactical) echo command ;;
+    stealth | off) echo secure ;;
+    *) echo "$1" ;;
+    esac
+}
 
-case "$1" in
-default) # Reset to Default Operations
-    sed -i "s/^SCHEDULER=.*$/SCHEDULER=1/g" "$sourcefile"
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=3/g" "$sourcefile"
-    sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
-    sed -i "s/^KERCHUNK_ENABLE=.*$/KERCHUNK_ENABLE=1/g" "$sourcefile"
-    sed -i "s/^ENABLETEMP=0/ENABLETEMP=1/g" "$sourcefile"
-    sed -i "s/^ENABLETIME=0/ENABLETIME=1/g" "$sourcefile"
-    sed -i "s/^;idrecording=.*$/idrecording=voice_id/g" "$RPTCONF"
-    sed -i "s/^idrecording=.*$/idrecording=voice_id/g" "$RPTCONF"
-    sed -i "s/^;tailmessagetime=/tailmessagetime=$TMTIMEL/g" "$RPTCONF"
-    sed -i "s/^;tailmessagelist=/tailmessagelist=none/g" "$RPTCONF"
-    sed -i "s/^nounkeyct=.*$/nounkeyct=0/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTUNL")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTRMT")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTUNK")/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(350,440,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(480,620,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSDEF"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 33 $MYNODE" # Set Local Telemetry to ENABLED
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 38 $MYNODE" # Set Foreign Link Local Output to FOLLOW LOCAL TELEMETRY
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 42 $MYNODE" # Set EchoLink to ANNOUNCE NODE NUMBER ONLY
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 45 $MYNODE" # Set Link Activity Timer to ENABLED
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 15 $MYNODE" # Set Scheduler to ENABLED
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "default" "manual"
-    ;;
-standard) # Standard Operations
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=3/g" "$sourcefile"
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEL/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTUNL")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTRMT")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTUNK")/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(350,440,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(480,620,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSSTD"
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "standard" "manual"
-    ;;
+is_overlay() {
+    grep -q '^OVERLAY=1' "$STATES/$1.conf" 2>/dev/null
+}
+
+# Load base mode $1 and, if given, overlay $2 on top of it.  Every key must
+# end up set; the base supplies them all.
+load_mode() {
+    local base="$1" overlay="${2:-}" k base_say
+    unset "${KEYS[@]}" OVERLAY
+    unset -f on_enter
+    [[ -f "$STATES/$base.conf" ]] || fail "no profile $STATES/$base.conf"
+    is_overlay "$base" && fail "$base is a weather overlay, not a base mode"
+    # shellcheck disable=SC1090
+    source "$STATES/$base.conf"
+    for k in "${KEYS[@]}"; do
+        [[ -n "${!k+x}" ]] || fail "$base.conf does not set $k; nothing changed"
+    done
+    if [[ -n "$overlay" ]]; then
+        [[ -f "$STATES/$overlay.conf" ]] || fail "no profile $STATES/$overlay.conf"
+        base_say="$SAY"
+        unset -f on_enter
+        # shellcheck disable=SC1090
+        source "$STATES/$overlay.conf"
+        SAY="$base_say , $SAY"
+    fi
+}
+
+set_config() {
+    sed -i "s/^$1=.*$/$1=$(escape_sed_replacement "$2")/" "$CONFIG_FILE"
+}
+
+set_rpt() {
+    sed -i -E "s/^;?$1=.*$/$1=$(escape_sed_replacement "$2")/" "$RPTCONF"
+}
+
+# Turn an rpt.conf line on or off by (un)commenting it, keeping its value.
+switch_rpt() {
+    if [[ "$2" == "1" ]]; then
+        sed -i "s/^;$1=/$1=/" "$RPTCONF"
+    else
+        sed -i "s/^$1=/;$1=/" "$RPTCONF"
+    fi
+}
+
+write_files() {
+    local k
+    for k in SCHEDULER SEVEREWEATHER SPECIALID KERCHUNK_ENABLE ENABLETIME ENABLETEMP; do
+        set_config "$k" "${!k}"
+    done
+    switch_rpt idrecording "$VOICEID"
+    switch_rpt tailmessagelist "$TAILMESSAGES"
+    if [[ "$TAILMESSAGES" == "1" ]]; then
+        set_rpt tailmessagetime "$TAILTIME"
+    else
+        switch_rpt tailmessagetime 0
+    fi
+    set_rpt nounkeyct $((1 - COURTESYTONES))
+    set_rpt unlinkedct "$UNLINKEDCT"
+    set_rpt linkunkeyct "$LINKUNKEYCT"
+    set_rpt remotect "$REMOTECT"
+    set_rpt remotetx "$REMOTETX"
+    set_rpt remotemon "$REMOTEMON"
+}
+
+# What a reload undoes: control state, telemetry, scheduler.
+apply_runtime() {
+    ast_cmd "rpt cmd $MYNODE cop 14 $CONTROLSTATE" >/dev/null
+    ast_cmd "rpt cmd $MYNODE cop $((TELEMETRY == 1 ? 33 : 34)) $MYNODE" >/dev/null
+    ast_cmd "rpt cmd $MYNODE cop $((SCHEDULER == 1 ? 15 : 16)) $MYNODE" >/dev/null
+}
+
+# The base mode; older installs only have last_state, which may name an
+# overlay or a mode with no profile, and those mean automatic.
+current_base() {
+    local b
+    b=$(cat "$BASE_FILE" 2>/dev/null || cat "$LAST_STATE_FILE" 2>/dev/null || true)
+    b="${b%%+*}"
+    b=$(mode_name "$b")
+    if [[ -z "$b" || ! -f "$STATES/$b.conf" ]] || is_overlay "$b"; then
+        b=automatic
+    fi
+    echo "$b"
+}
+current_overlay() { cat "$OVERLAY_FILE" 2>/dev/null || true; }
+
+# Apply base $1 with overlay $2 (may be empty) and record it.
+change_mode() {
+    local base="$1" overlay="$2" trigger="$3" previous new
+    is_overlay "$base" 2>/dev/null && base=automatic
+    load_mode "$base" "$overlay"
+    previous=$(cat "$LAST_STATE_FILE" 2>/dev/null || echo unknown)
+    new="$base${overlay:++$overlay}"
+    write_files
+    wait_quiet # don't cut off an announcement or a user
+    ast_cmd "module reload app_rpt.so" >/dev/null
+    sleep 2
+    apply_runtime
+    echo "$base" >"$BASE_FILE"
+    printf '%s' "$overlay" >"$OVERLAY_FILE"
+    echo "$new" >"$LAST_STATE_FILE"
+    echo "$(date '+%Y-%m-%d %H:%M:%S'), ${previous}, ${new}, ${trigger}, ${MYNODE}" >>"$STATE_HISTORY_LOG"
+    # *C9xx runs this as root, weatheralert.sh as asterisk
+    if [[ $EUID -eq 0 ]]; then
+        chown asterisk:asterisk "$BASE_FILE" "$OVERLAY_FILE" "$LAST_STATE_FILE" "$STATE_HISTORY_LOG" 2>/dev/null || true
+    fi
+    log "Operating mode: $new ($trigger)"
+    [[ -n "$ANNOUNCE" ]] && ast_play "$ANNOUNCE"
+    if declare -F on_enter >/dev/null; then
+        on_enter
+    fi
+    return 0
+}
+
+mode="${1:-}"
+trigger="${2:-manual}"
+mode=$(mode_name "$mode")
+[[ -n "$mode" ]] || fail "no mode given (modes: $(cd "$STATES" && ls -- *.conf | sed 's/\.conf$//' | tr '\n' ' '))"
+
+case "$mode" in
 litzalert) # Long Tone Zero (LiTZ) Alert
-    sudo asterisk -rx "rpt fun $MYNODE *8404#"
-    sleep 5
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/litz_alert"
+    ast_cmd "rpt fun $MYNODE *8404#"
+    wait_quiet
+    ast_play rpt/litz_alert
+    wait_quiet
     sleep 20
-    sudo asterisk -rx "rpt fun $MYNODE *8404#"
-    sleep 5
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/litz_alert"
-    ;;
-severeweather) # Severe Weather Alert
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMES/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTSWX")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTSWX")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTSWX")/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(660,880,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(660,880,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSSWX"
-    sleep 15
-    sudo asterisk -rx "module reload"
-    sleep 3
-    sudo asterisk -rx "rpt fun $MYNODE *8405#"
-    sleep 6
-    sudo asterisk -rx "rpt cmd $MYNODE cop 48 !1051/5000"
-    sleep 7
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/severe_weather_alert"
-    log_state_change "severeweather" "manual"
-    ;;
-weatheralert) # Weather Alert
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEM/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTWXA")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTWXA")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTWXA")/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(350,440,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(480,620,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "module reload"
-    log_state_change "weatheralert" "manual"
-    ;;
-tactical) # Tactical Operations
-    sed -i "s/^SCHEDULER=.*$/SCHEDULER=0/g" "$sourcefile"
-    sed -i "s/^SPECIALID=.*$/SPECIALID=1/g" "$sourcefile"
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=4/g" "$sourcefile"
-    sed -i "s/^KERCHUNK_ENABLE=.*$/KERCHUNK_ENABLE=0/g" "$sourcefile"
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEX/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTTAC")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTTAC")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTTAC")/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(350,440,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(480,620,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSTAC"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 16 $MYNODE" # Set Scheduler to DISABLED
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "tactical" "manual"
-    ;;
-stealth) # Stealth Operations
-    sed -i "s/^SCHEDULER=.*$/SCHEDULER=0/g" "$sourcefile"
-    sed -i "s/^SPECIALID=.*$/SPECIALID=1/g" "$sourcefile"
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=4/g" "$sourcefile"
-    sed -i "s/^KERCHUNK_ENABLE=.*$/KERCHUNK_ENABLE=0/g" "$sourcefile"
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEX/g" "$RPTCONF"
-    sed -i "s/^idrecording=/;idrecording=/g" "$RPTCONF"
-    sed -i "s/^tailmessagetime=/;tailmessagetime=/g" "$RPTCONF"
-    sed -i "s/^tailmessagelist=/;tailmessagelist=/g" "$RPTCONF"
-    sed -i "s/^nounkeyct=.*$/nounkeyct=1/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTSTL")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTSTL")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTSTL")/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(0,0,50,0)/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(0,0,50,0)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSSTL"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 18 $MYNODE" # Set User Functions to DISABLED
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 34 $MYNODE" # Set Local Telemetry to DISABLED
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "stealth" "manual"
-    ;;
-daytime) # Daytime Operations
-    sed -i "s/^SCHEDULER=.*$/SCHEDULER=1/g" "$sourcefile"
-    sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=3/g" "$sourcefile"
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEL/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTUNL")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTRMT")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTUNK")/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(350,440,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(480,620,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSDAY"
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "daytime" "manual"
-    ;;
-nighttime) # Nighttime Operations
-    sed -i "s/^SCHEDULER=.*$/SCHEDULER=1/g" "$sourcefile"
-    sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=3/g" "$sourcefile"
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEL/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTUNL")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTRMT")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTUNK")/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|t(350,440,100,4096)/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|t(480,620,100,4096)/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSNGT"
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "nighttime" "manual"
-    ;;
-net) # Net
-    sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=4/g" "$sourcefile"
-    sed -i "s/^SPECIALID=.*$/SPECIALID=1/g" "$sourcefile"
-    sed -i "s/^KERCHUNK_ENABLE=.*$/KERCHUNK_ENABLE=0/g" "$sourcefile"
-    sed -i "s/^tailmessagetime=.*$/tailmessagetime=$TMTIMEX/g" "$RPTCONF"
-    sed -i "s/^unlinkedct=.*$/unlinkedct=$(escape_sed_replacement "$CTNET")/g" "$RPTCONF"
-    sed -i "s/^linkunkeyct=.*$/linkunkeyct=$(escape_sed_replacement "$CTNET")/g" "$RPTCONF"
-    sed -i "s/^remotect=.*$/remotect=$(escape_sed_replacement "$CTNET")/g" "$RPTCONF"
-    sed -i "s/^remotemon=.*$/remotemon=|mN/g" "$RPTCONF"
-    sed -i "s/^remotetx=.*$/remotetx=|mN/g" "$RPTCONF"
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/change_over"
-    sleep 3
-    sudo asterisk -rx "rpt cmd $MYNODE cop 14 $SSNET"
-    sleep 15
-    sudo asterisk -rx "module reload"
-    log_state_change "net" "manual"
+    ast_cmd "rpt fun $MYNODE *8404#"
+    wait_quiet
+    ast_play rpt/litz_alert
+    exit 0
     ;;
 clock) # Grandfather Clock
-    sudo asterisk -rx "rpt cmd $MYNODE cop 48 !830+829/450,!0/250,!659+658/450,!0/250,!739+738/450,!0/250,!493+492/450,!0/750,!493+492/450,!0/250,!739+738/450,!0/250,!830+829/450,!0/250,!659+658/450"
-    sleep 2
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/current_time"
-    ;;
-*) # Error
-    echo "ERROR: Invalid mode '$1'. Valid modes: $VALID_MODES" >&2
-    sudo asterisk -rx "rpt localplay $MYNODE rpt/program_error"
-    exit 1
+    ast_cmd "rpt cmd $MYNODE cop 48 !830+829/450,!0/250,!659+658/450,!0/250,!739+738/450,!0/250,!493+492/450,!0/750,!493+492/450,!0/250,!739+738/450,!0/250,!830+829/450,!0/250,!659+658/450"
+    wait_quiet
+    ast_play rpt/current_time
+    exit 0
     ;;
 esac
+
+# One change at a time (weatheralert.sh runs every minute)
+lock="${BASEDIR}/lib/statekeeper.lock"
+[[ -e "$lock" ]] || { touch "$lock" && chmod 666 "$lock"; } 2>/dev/null || true
+exec 9<"$lock"
+flock -w 120 9 || fail "another mode change is still running; $mode not applied"
+
+case "$mode" in
+reassert | reapply)
+    [[ -d "$STATES" ]] && [[ -f "$BASE_FILE" || -f "$LAST_STATE_FILE" ]] || exit 0
+    load_mode "$(current_base)" "$(current_overlay)"
+    if [[ "$mode" == "reapply" ]]; then
+        write_files
+        wait_quiet
+        ast_cmd "module reload app_rpt.so" >/dev/null
+        sleep 2
+    fi
+    apply_runtime
+    ;;
+status)
+    load_mode "$(current_base)" "$(current_overlay)"
+    "$BINDIR/saymsg.sh" mode $SAY
+    ;;
+restore)
+    change_mode "$(current_base)" "" "$trigger"
+    ;;
+automatic)
+    change_mode automatic "" "$trigger" # also clears a weather overlay
+    ;;
+*)
+    [[ -f "$STATES/$mode.conf" ]] || fail "no mode '$mode' ($STATES/$mode.conf)"
+    if is_overlay "$mode"; then
+        change_mode "$(current_base)" "$mode" "$trigger"
+    else
+        change_mode "$mode" "$(current_overlay)" "$trigger"
+    fi
+    ;;
+esac
+exit 0

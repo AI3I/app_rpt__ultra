@@ -114,8 +114,8 @@ Learn about:
 
 Learn about:
 - Common DTMF commands quick reference
-- Daily operation scenarios (morning routine, net prep, weather alerts, tactical ops)
-- Utility scripts (`sayip.sh`, `speaktext.sh`, `gpio.sh`, `wireless.sh`)
+- Daily operation scenarios (morning routine, net prep, weather alerts, command operations)
+- Utility scripts (`sayip.sh`, `speaktext.sh`, `saymsg.sh`, `sigreport.sh`, `gpio.sh`, `wireless.sh`)
 - Integration scenarios with code examples
 - Customization recipes (custom tones, messages, GPIO buttons)
 - Quick troubleshooting guide

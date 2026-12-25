@@ -499,9 +499,7 @@ build_weather_message() {
 
 if [[ "$SEVEREWEATHER" == "3" ]]; then
     if [[ "$severity" == "Severe" ]]; then
-        sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=1/g" "$sourcefile"
-        sed -i "s/^SPECIALID=.*$/SPECIALID=1/g" "$sourcefile"
-        "$STATEKEEPER" severeweather
+        "$STATEKEEPER" severeweather "nws_alert:$event"
 
         # Try to build and play custom message, fall back to generic if not possible
         if ! build_weather_message "$event"; then
@@ -512,15 +510,10 @@ if [[ "$SEVEREWEATHER" == "3" ]]; then
 
         # Copy the built message to tail message location for tailkeeper
         cp -f "${ALERT_MSG_FILE}" "${SOUNDS}/${SVWXALERT}.ulaw" 2>/dev/null || true
-
-        # Log the state change with event type
         log "NWS Alert: $event (severity=$severity)"
-        echo "$(date '+%Y-%m-%d %H:%M:%S'), standard, severeweather, nws_alert:$event, ${MYNODE}" >> /opt/app_rpt/log/state_history.log
         exit 0
     elif [[ -n "$message" ]]; then
-        sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=2/g" "$sourcefile"
-        sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
-        "$STATEKEEPER" weatheralert
+        "$STATEKEEPER" weatheralert "nws_alert:$event"
 
         # Try to build and play custom message, fall back to generic if not possible
         if ! build_weather_message "$event"; then
@@ -532,16 +525,13 @@ if [[ "$SEVEREWEATHER" == "3" ]]; then
         cp -f "${ALERT_MSG_FILE}" "${SOUNDS}/${RTWXALERT}.ulaw" 2>/dev/null || true
 
         log "NWS Alert: $event"
-        echo "$(date '+%Y-%m-%d %H:%M:%S'), standard, weatheralert, nws_alert:$event, ${MYNODE}" >> /opt/app_rpt/log/state_history.log
         exit 0
     else
         exit 0
     fi
 elif [[ "$SEVEREWEATHER" == "2" ]]; then
     if [[ "$severity" == "Severe" ]]; then
-        sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=1/g" "$sourcefile"
-        sed -i "s/^SPECIALID=.*$/SPECIALID=1/g" "$sourcefile"
-        "$STATEKEEPER" severeweather
+        "$STATEKEEPER" severeweather "nws_alert:$event"
 
         if ! build_weather_message "$event"; then
             # Create fallback message for tail
@@ -553,30 +543,22 @@ elif [[ "$SEVEREWEATHER" == "2" ]]; then
         cp -f "${ALERT_MSG_FILE}" "${SOUNDS}/${SVWXALERT}.ulaw" 2>/dev/null || true
 
         log "NWS Alert upgraded: $event (severity=$severity)"
-        echo "$(date '+%Y-%m-%d %H:%M:%S'), weatheralert, severeweather, nws_alert:$event, ${MYNODE}" >> /opt/app_rpt/log/state_history.log
         exit 0
     elif [[ -z "$message" ]] && [[ -z "$severity" ]]; then
-        sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=3/g" "$sourcefile"
-        sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
         asterisk -rx "rpt localplay $MYNODE rpt/cancel_weather_alert"
-        sleep 5
-        "$STATEKEEPER" standard
+        "$STATEKEEPER" restore nws_clear
 
         # Restore the generic alert recordings in place of this alert's audio
         restore_generic_alerts
 
         log "NWS Alert cleared"
-        echo "$(date '+%Y-%m-%d %H:%M:%S'), weatheralert, standard, nws_clear, ${MYNODE}" >> /opt/app_rpt/log/state_history.log
         exit 0
     else
         exit 0
     fi
 elif [[ "$SEVEREWEATHER" == "1" ]]; then
     if [[ -n "$message" ]] && [[ -z "$severity" ]]; then
-        sed -i "s/^SCHEDULER=.*$/SCHEDULER=0/g" "$sourcefile"
-        sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=2/g" "$sourcefile"
-        sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
-        "$STATEKEEPER" weatheralert
+        "$STATEKEEPER" weatheralert "nws_alert:$event"
 
         # Build new tail message for downgraded alert level
         if ! build_weather_message "$event"; then
@@ -585,21 +567,15 @@ elif [[ "$SEVEREWEATHER" == "1" ]]; then
         cp -f "${ALERT_MSG_FILE}" "${SOUNDS}/${RTWXALERT}.ulaw" 2>/dev/null || true
 
         log "NWS Alert downgraded: $event"
-        echo "$(date '+%Y-%m-%d %H:%M:%S'), severeweather, weatheralert, nws_downgrade:$event, ${MYNODE}" >> /opt/app_rpt/log/state_history.log
         exit 0
     elif [[ -z "$message" ]] && [[ -z "$severity" ]]; then
-        sed -i "s/^SCHEDULER=.*$/SCHEDULER=1/g" "$sourcefile"
-        sed -i "s/^SEVEREWEATHER=.*$/SEVEREWEATHER=3/g" "$sourcefile"
-        sed -i "s/^SPECIALID=.*$/SPECIALID=0/g" "$sourcefile"
         asterisk -rx "rpt localplay $MYNODE rpt/cancel_weather_alert"
-        sleep 5
-        "$STATEKEEPER" standard
+        "$STATEKEEPER" restore nws_clear
 
         # Restore the generic alert recordings in place of this alert's audio
         restore_generic_alerts
 
         log "NWS Alert cleared"
-        echo "$(date '+%Y-%m-%d %H:%M:%S'), severeweather, standard, nws_clear, ${MYNODE}" >> /opt/app_rpt/log/state_history.log
         exit 0
     else
         exit 0

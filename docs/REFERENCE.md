@@ -5,28 +5,33 @@ This document provides detailed technical reference for all 24 scripts in `app_r
 > [!NOTE]
 > All scripts reference `/opt/app_rpt/config.ini` for both runtime and master configuration data. Should you make any edits to scripts within `/opt/app_rpt/bin/`, please be cognizant of any changes that may need to be carried over to `config.ini` accordingly!
 ### statekeeper.sh
-#### BY INVOCATION ONLY
-This script basically the magic and the heart of it all. The purpose of `statekeeper.sh` is to manage all of your system's personalities, or states, and effectively do so on demand or when conditions are met.\
-\
-States can be invoked in any number of ways:
-- through the command line;
-- through the internal scheduler;
-- or using DTMF commands.
-#### PERSONALITIES
-Several states, or personalities, have been pre-programmed to suit your general day-to-day needs:
-|State Name|Purpose|Behaviors|
-|-|-|-|
-|default|Default Mode|This is the default power-up state that generally cleans up any modifications from other states, and puts your system back to a pre-defined running state.<br />This reads values set to default in `config.ini` and performs a number of `sed` replacements, and reloads *Asterisk*.|
-|standard|Standard Mode|This is an alternate to the default power-up state and an ideal area for a general static operating state, especially if you don't intend to leverage daytime or nighttime modes with the scheduler.|
-|daytime|Daytime Mode|Fit for daytime operations, this is a great place to set all of your behaviors when both system users and control operators are somewhat attentive.|
-|nighttime|Nighttime Mode|This scenario is ideal for locking a few things down, adjusting timers, and preparing your system for nighttime operations when the repeater is largely unattended.|
-|net|Net Mode|This adds a lot of brevity, changes courtesy tones, relaxes a few timers, and suppresses telemetry and messaging.|
-|tactical|Tactical Mode|Similar to net mode, but ideal for tactical operations with adjusted timers and a distinct courtesy tone.|
-|weatheralert|Weather Alert|This announces "weather alert" as a tail message, relaxes timers, but maintains normal operations.|
-|severeweather|Severe Weather Mode|This changes the courtesy tone, announces "severe weather alert" for a tail message with aggressive timing, suppresses time-out timers, and sends a two-tone page alerting of severe weather.|
-|stealth|Stealth Mode|With the exception of required CW ID, this suppresses all telemetry including voice synthesis, courtesy tones, eliminates hang/tail timers, and disables the scheduler.|
-|litzalert|Long Tone Zero (LiTZ) Alert|This generates two-tone pages and announcements when the LiTZ command is executed to garner the attention of control operators who may lend assistance.|
-|clock|Grandfather Clock|This emulates the CAT-1000 grandfather clock and can be called through the scheduler at the top of every hour.|
+#### BY INVOCATION ONLY (`*C900`-`*C912`, the scheduler, _weatheralert.sh_)
+Operating modes, after the RC-850's macro sets. Each mode is a profile, `lib/states/<mode>.conf`, that sets everything the mode owns: control state, telemetry, scheduler, IDs, tail messages, courtesy tones, remote base tones and the related _config.ini_ settings. The whole profile is applied every time, so the repeater ends up the same whichever mode it came from. Profiles are bash, sourced after _config.ini_, so they use its settings (`$CTNET`, `$TMTIMEX`, `$SSNET`, ...); `lib/states/README` lists the keys. Adding a mode means adding a file; the upgrade adds missing profiles but never replaces one you've edited.
+
+The weather alerts are **overlays**: applied on top of the base mode (changing only courtesy tones, tail timing, IDs and alert handling) and removed with `restore` when the alert clears, which returns to whatever mode was in effect, not to automatic. Choosing another mode during an alert keeps the alert on top; `automatic` clears it. Modes are named for what `*C912` says; the earlier names (default, full, standard, daytime, nighttime, tactical, stealth) still work.
+
+An app_rpt reload puts the control state back to 0 and undoes telemetry and scheduler settings, so they're applied after the reload, and `reassert` applies them again after any other reload (_reload_app_rpt_ in _common.sh_, every script that reloads app_rpt, and a boot-time cron job). When _configkeeper.sh_ pulls a new _rpt.conf_ from the hub, `reapply` puts the node's mode back into it. Before a reload, it waits until the node has stopped transmitting, so announcements aren't cut off.
+```
+statekeeper.sh <mode> [trigger]   change mode (trigger is logged)
+statekeeper.sh restore [trigger]  remove a weather overlay
+statekeeper.sh status             say the mode (*C912): "mode net operation"
+statekeeper.sh reassert|reapply   put the current mode back (silent)
+```
+Changes are logged to `log/state_history.log` as `time, previous, new, trigger, node`, with an overlay shown as `net+weatheralert`.
+|Mode|`*C9..`|Spoken (`*C912`)|Behaviors|
+|-|-|-|-|
+|automatic|00|automatic operation|Formerly standard and default; `*C9..` numbers were renumbered in 2.0.13 (the upgrade moves stock lines, macros and schedules). Normal operation; alerts watched. Choosing it also clears a weather alert (raised again within a minute if still in effect) and resets link settings (foreign link output, EchoLink announcements, link activity timer).|
+|day|01|day operation|Formerly daytime. As automatic (scheduled 06:30).|
+|night|02|night operation|Formerly nighttime. Control state `SSNGT` (8: autopatch off) (scheduled 22:30).|
+|net|03|net operation|Time-out timer off (control state 2), special ID, kerchunk off, 1-hour tails, net courtesy tone, alerts ignored.|
+|command|04|command operation|Formerly tactical (still accepted). Scheduler off, special ID, kerchunk off, 1-hour tails, command courtesy tone (`CTTAC`), alerts ignored.|
+|limited|05|limited operation|Drops all links and refuses new ones and incoming connections (control state `SSLIM`, 6); limited courtesy tone (`CTLIM`, Morse L); scheduler off so it holds until changed. Links stay down afterwards until reconnected (`*74` reconnects those that were up).|
+|service|06|service operation|For work at the site or testing: scheduler (control state `SSSVC`, 7), kerchunk monitoring and NWS alerts off, so nothing changes mode underneath you; service courtesy tone (`CTSVC`, Morse T).|
+|secure|07|secure operation|Formerly stealth. Repeater transmitter off (control state 9), no telemetry, voice ID, tails or courtesy tones.|
+|weatheralert|08|weather alert|Overlay: weather alert courtesy tone, 5-minute tails; keeps the base mode's control state.|
+|severeweather|09|severe weather alert|Overlay: severe weather courtesy tone, 3-minute tails, special ID, scheduler off, page and alert tone.|
+|litzalert|10||Event, not a mode: LiTZ pages and announcements for control operators.|
+|clock|11||Event, not a mode: the CAT-1000 grandfather clock chime, then the time.|
 ### idkeeper.sh
 #### CRONTAB: every minute
 This script makes calls into Asterisk to determine current repeater and identifier states, and based upon _config.ini_ and pre-defined behaviors in _statekeeper.sh_ will determine what identifiers it plays, and when.
@@ -47,6 +52,52 @@ This follows _statekeeper.sh_ behavior and adjusts tail messages based upon oper
 |ENABLETEMP|0 or 1 (_boolean_)|Whether periodic temperature readings are given in tail messages or not?[^2]|
 |ROTATETMSG|0 or 1 (_boolean_)|Whether to rotate tail messages or not?|
 |TAILMSG|{ 1 .. 9 } (_fixed range integer_)|Selection of a specific tail message.|
+|MAILTAIL|{ 0 .. 2 } (_fixed range integer_)|Waiting mail as a tail message: _**0**_ never, _**1**_ in rotation with the other tails, _**2**_ ahead of them (default).|
+### mailkeeper.sh
+#### CRONTAB: hourly (`purge`); also run by the `[mailwriter]`, `[mailreader]`, `[mailclear]` and `[mailpreview]` dialplan contexts and by `*55`
+Mailboxes, after the RC-850. Everyone has a 2-digit mailbox (00-99) in `mailboxes.txt`; mail is one of the ten predefined messages in slots 40-49, left for one box from another, optionally followed by up to 8 digits. `*51<to><from><n>[<digits>]` leaves message _n_ (slot 40+_n_), `*52<box>` reads a mailbox (who from, when, the message and digits), `*53<box>` clears it, `*55` says who has mail and `*56<n>` previews message _n_. Leaving the same mail twice keeps one copy. A message whose slot is no longer recorded is skipped (and logged) when the mailbox is read. Whenever mail changes, `tails/mail_waiting.ulaw` ("messages for <callsign> ...") is rebuilt or removed for _tailkeeper.sh_. `purge` also drops lines in an older format.
+|Variables|Values|Description & Behaviors (config.ini)|
+|-|-|-|
+|MAILBOX|/opt/app_rpt/lib/mailboxes.txt|Mailboxes: `<2-digit box> <callsign>` per line.|
+|MAILINDEX|/opt/app_rpt/lib/mailindex.txt|Mail: `<to box> <from box> <message 0-9> <epoch> [<digits>]` per line, kept by _mailkeeper.sh_.|
+|MAILRETAIN|{ 0 .. } (_integer_)|Days mail is kept; _**0**_ keeps it until cleared.|
+### demoreader.sh
+#### Run by the `[demoreader]` dialplan context (`*54`)
+The RC-850's "demo tag": `*54<n><box>` speaks the callsign of mailbox _box_ (from `MAILBOX`, `mailboxes.txt`), then demonstration message _n_ (1-5 = slot 25-29). The input is always three digits. A demonstration message alone is `*8325`-`*8329`.
+### autodialer.sh
+#### Run by the `[autodial]` dialplan context (`*60`)
+Autodial slots. `dial <slot>` reads the slot back (tag, then the number in groups), waits for the readback, and leaves the number in the Asterisk database (`autodial/<slot>`) for the `[autodial]` context, which dials it through `[pbx]`. `say <slot>` only reads it back. Tags are read by _saymsg.sh_: capitals and digits spelled, lowercase words from `_male`.
+|Variables|Values|Description & Behaviors (config.ini)|
+|-|-|-|
+|AUTODIAL|/opt/app_rpt/lib/autodialers.txt|Autodial slots: `<3-digit slot> <number> <tag ...>` per line.|
+
+`number <digits>` (the `[autopatch]` context, `*A`) reads a number back in the same groups before it's dialed, after checking that `[pbx]` has a match for it.
+### sigreport.sh
+#### Run by `*59`
+Signal report test. It arms app_rpt's "parrot once" (`cop,55`), so the rest of the transmission carrying `*59` is recorded and played back. With `SIGREPORT_RSSI` set, it samples the receiver's RSSI every half second while the user is keyed, averages it, converts volts to dBm along the line through the two `SIGREPORT_CAL` points, and after the playback says the S-meter reading. `sigreport.sh read` prints one reading (volts, dBm, S-units).
+|Variables|Values|Description & Behaviors (config.ini)|
+|-|-|-|
+|SIGREPORT_RSSI|_(empty)_|How RSSI is read: empty (no reading), `ads1115`, or a command that prints volts.|
+|SIGREPORT_ADC|"1 0x48 0"|ADS1115 I2C bus, address and input (0-3).|
+|SIGREPORT_DIVIDER|1|Multiplier from ADC volts back to receiver volts (undoes an input divider).|
+|SIGREPORT_CAL|"0.5:-120 3.5:-40"|Two `<volts>:<dBm>` calibration points (MTR2000 nominal).|
+|SIGREPORT_S9|-93|dBm read as S9 (-93 above 30 MHz, -73 below).|
+|SIGREPORT_PARROTDELAY|1|Seconds app_rpt waits after unkey before playing back.|
+
+The Raspberry Pi has no analog inputs, so RSSI needs an ADC; the ADS1115 (I2C, 16-bit) is supported directly: enable I2C (`raspi-config`), install `i2c-tools` and add `asterisk` to the `i2c` group. Its inputs must stay below its supply (3.3 V from the Pi), so a receiver whose RSSI goes above about 3.3 V needs a divider, undone with `SIGREPORT_DIVIDER`. Calibrate with a signal generator: note the volts `sigreport.sh read` reports at two known levels (say -110 and -60 dBm) and put them in `SIGREPORT_CAL`.
+### saymsg.sh
+#### Run by `*57`, `*81` and `*82`, and by _mailkeeper.sh_, _demoreader.sh_ and _autodialer.sh_
+Says a phrase built from tokens: a token with `/` is a sound file under `SOUNDS`, an all-lowercase token is a word from `SNDMALE` (spelled out, and logged, if it isn't there), anything else is spelled character by character, `,` is a short pause and `:version` is the app_rpt__ultra version. Each reply gets its own file in `lib/say/`, so replies that overlap don't cut each other off; files older than 10 minutes are removed. `-f <file>` builds `<file>.ulaw` without playing it. See [OPERATIONS.md](OPERATIONS.md#saymsgsh).
+### remotebase.sh
+#### Run by the `[remotebase]` dialplan context (`*B`)
+Remote base control, after the RC-850, for a Kenwood TM-V71A or TM-D710G/GA through `710.sh` (one CAT exchange per call; it starts `710.py -c` itself when no `710.py` is running). Frequency, offset, tone, modulation and reverse are written as a whole VFO record (`FO`). Changing them while on a memory copies the memory to the VFO first. Memories are read with `ME`/`MN` and stored with `ME`. The side chosen with `*B6` is kept in `lib/remotebase.state`. `*B7` links `RBNODE` with `ilink 3/2/1`. See [OPERATIONS.md](OPERATIONS.md#remote-base-b) for the commands.
+|Variables|Values|Description & Behaviors (config.ini)|
+|-|-|-|
+|RBNODE|_node number_|Private node of the remote radio's own USB interface.|
+|RBCTL|/usr/local/bin/710.sh|Path to `710.sh`; `710.py` and `client710.py` must be beside it.|
+|RBPORT|_empty_ or /dev/ttyUSB0|Serial port of the radio's PC port; empty lets `710.sh` find the cable.|
+|RBSIDE|A or B|Side controlled until someone picks one with `*B6`.|
+|RBAUTOOFFSET|0 or 1 (_boolean_)|Apply the standard repeater offset when a frequency is entered.|
 ### weatheralert.sh
 #### CRONTAB: every minute
 This monitors NOAA National Weather Service alerts, if configured for your NWS zone, and will trigger _statekeeper.sh_ to change to a weather alert or severe weather alert, if enabled.
@@ -164,7 +215,7 @@ This daemon monitors for consecutive short transmissions (kerchunks) with intell
 **Configuration Variables:**
 |Variables|Values|Description & Behaviors (config.ini)|
 |-|-|-|
-|KERCHUNK_ENABLE|0 or 1 (_boolean_)|Enable kerchunk monitoring.<br />_**0**_: disabled<br />_**1**_: enabled (default)<br />**Note:** Auto-disabled by statekeeper during net, stealth, and tactical modes|
+|KERCHUNK_ENABLE|0 or 1 (_boolean_)|Enable kerchunk monitoring.<br />_**0**_: disabled<br />_**1**_: enabled (default)<br />**Note:** Auto-disabled by statekeeper during net, secure and command modes|
 |KERCHUNK_MODE|passive or active|Detection mode.<br />_**passive**_: log only (default)<br />_**active**_: log + play warning message|
 |KERCHUNK_THRESHOLD|_integer_|Number of consecutive kerchunks before triggering (logging or warning).<br />Default: _**3**_|
 |KERCHUNK_MIN_DURATION|_decimal_|Minimum transmission duration (seconds) to count as kerchunk.<br />Transmissions shorter than this are ignored (noise/blips).<br />Default: _**0.2**_ seconds|
@@ -274,19 +325,24 @@ This script can write messages into slots using the vocabulary and character tab
 > [!NOTE]
 > 1. Slot _**00** is special_ and is for the CW ID, which writes to the _**idtalkover**_ parameter in rpt.conf.
 > 2. Slots **01** through **49** and **51** through **59** are customizable through the message writer, while slot **50** (the LiTZ alert) and slots **60** through **99** are system or auto-generated and cannot be overwritten by this tool.
-> 3. Character `D` delimits the slot from the message, and `*` delimits each character or vocabulary word.
+> 3. Character `D` delimits the slot from the message. The codes after it are fixed width (2-digit CW characters for slot 00, 3-digit vocabulary words otherwise), so they need nothing between them: that is the form to key over the air, where `*` would start a new command. From the shell, `*` between codes still works.
 
 #### EXAMPLES
 * We want to write CW ID into slot 00 with "MYC4LL":
 ```
-msgwriter.sh 00D61*93*23*04*53*53
+msgwriter.sh 00D619323045353        # or, from the shell, 00D61*93*23*04*53*53
 ```
 * We want to write a voice message into slot 04 for the Anxious ID that reads back "_M Y C 4 L L REPEATER_":
 ```
-msgwriter.sh 04D061*093*023*004*053*053*080
+msgwriter.sh 04D061093023004053053080   # over the air: *C7004D061093023004053053080
 ```
+* We want any empty mailbox or demonstration slot to get its default message (install and upgrade do this):
+```
+msgwriter.sh defaults
+```
+It builds each slot listed in `lib/defaultmessages.txt` (`<slot> <words>`, read like _saymsg.sh_) whose file is missing or empty, and never touches a slot that already has a message.
 > [!TIP]
-> Add _msgwriter.sh_ into your _rpt.conf_ for full DTMF versatility to write messages over the air!
+> _msgwriter.sh_ is `*C70` in the shipped _rpt.conf_, so messages can be written over the air: `*C70` + slot + `D` + the codes, with no `*` between them.
 ## Courtesy Tone Management
 ### ctwriter.sh
 #### BY INVOCATION ONLY
@@ -310,7 +366,7 @@ This is an invaluable script to write courtesy tones into various positions.  Sp
 > 1. Slot **00** _is special_; while it can be overwritten, it is intended to be silent.
 > 2. Slots **01** through **95** are customizable for general use and playback.
 > 3. Slots **96** through **99** have special purposes, as listed above...do be careful!
-> 4. Character `D` is a delimter that allows multiple tone stanzas to be strung together, while `*` is a single parameter delimter.
+> 4. A tone is four values, frequency 1 (Hz), frequency 2 (Hz, 0 for a single tone), duration (ms) and amplitude (1-32767), separated by `A`. Character `D` strings tones together. Over the air, `*` can't be used (app_rpt takes it as the start of a new command); from the shell, `*` between values still works. Frequencies above 4000 Hz and durations above 5000 ms are refused.
 
 * We want to write the word "BATTERY" to courtesy tone 47:
 ```
@@ -322,14 +378,14 @@ ctwriter.sh 54B62
 ```
 * We want the "bumblebee" courtesy tone (a sequential 330, 500 and 660 Hz sequence) to reside in slot 36 with 100 millisecond tone lengths and an amplitude of 2048:
 ```
-ctwriter.sh 36C330*0*100*2048*2048D500*0*100*2048D660*0*100*2048
+ctwriter.sh 36C330A0A100A2048D500A0A100A2048D660A0A100A2048
 ```
 * We want the "piano chord" courtesy tone (a chorded 660 and 880 Hz sequence) to reside in slot 12 with a 150 millisecond duration and amplitude of 4096:
 ```
-ctwriter.sh 12C660*880*150*4096
+ctwriter.sh 12C660A880A150A4096      # over the air: *C6012C660A880A150A4096
 ```
 > [!TIP]
-> Add _ctwriter.sh_ into your _rpt.conf_ for full DTMF versatility to write complex courtesy tones from your radio's keypad!
+> _ctwriter.sh_ is `*C60` in the shipped _rpt.conf_, so courtesy tones can be written from your radio's keypad: `*C60` + slot + type + value.
 ### ctkeeper.sh
 #### BY INVOCATION ONLY
 This script lends the ability to select from 95 different courtesy tones to suit your needs.

@@ -1,0 +1,29 @@
+Operating modes for statekeeper.sh, after the RC-850's macro sets: one file
+per mode, <mode>.conf, applied whole every time, so the repeater ends up the
+same whichever mode it came from.  Files are bash, sourced after config.ini,
+so they can use its settings ($CTNET, $TMTIMEX, $SSNET, ...).
+
+A base mode sets every key below.  An overlay (OVERLAY=1: the weather
+alerts) sets only what it changes; it is applied on top of the base mode,
+and "statekeeper.sh restore" removes it, returning to the base mode.
+Choosing another base mode during an overlay keeps the overlay on top.
+
+  SAY            what *C912 says for the mode ("mode net operation"): lowercase
+                 words from the _male vocabulary, anything else is spelled
+  ANNOUNCE       sound played after the change (empty: none)
+  CONTROLSTATE   app_rpt control state, rpt.conf [control-states] (cop,14)
+  TELEMETRY      1 local telemetry on (cop,33), 0 off (cop,34)
+  SCHEDULER      1 app_rpt scheduler on (cop,15), 0 off (cop,16)
+  SEVEREWEATHER  3 watch for NWS alerts, 4 ignore them (overlays: 2 alert, 1 severe)
+  SPECIALID      1 special ID, 0 normal IDs (idkeeper.sh)
+  KERCHUNK_ENABLE  1 kerchunk monitoring on, 0 off
+  ENABLETIME     1 time in the tail rotation, 0 not
+  ENABLETEMP     1 temperature in the tail rotation, 0 not
+  VOICEID        1 voice ID (idrecording), 0 none: app_rpt then sends no ID at
+                 all, so only for modes that don't transmit (stealth)
+  TAILMESSAGES   1 tail messages on, every TAILTIME ms; 0 off
+  COURTESYTONES  1 courtesy tones on, 0 off (nounkeyct)
+  UNLINKEDCT LINKUNKEYCT REMOTECT   courtesy tones (ctNN)
+  REMOTETX REMOTEMON                remote base tones (|t(...), |m...)
+
+A mode may also define on_enter(), run after the change (pages, tones).

@@ -49,9 +49,9 @@
 | Slot | Filename | Description |
 |------|----------|-------------|
 | 20-24 | custom/bulletin_board_1-5 | Bulletin board messages |
-| 25-29 | custom/demonstration_1-5 | Demo/test messages |
+| 25-29 | custom/demonstration_1-5 | Demonstration messages (`*54` + message + mailbox for the RC-850 demo tag; `*8325`-`*8329` alone); defaults in `lib/defaultmessages.txt` |
 | 30-39 | custom/emergency_autodial_0-9 | Emergency autodial |
-| 40-49 | custom/mailbox_0-9 | Mailbox messages |
+| 40-49 | custom/mailbox_0-9 | Predefined mailbox messages (`*51` leaves one, `*56` previews; see `mailkeeper.sh`); defaults in `lib/defaultmessages.txt` |
 | 50 | rpt/litz_alert | LiTZ (Long Tone Zero) alert — **system sound, not writable** |
 | 51-59 | custom/available_51-59 | **AVAILABLE FOR CUSTOM USE** (freed in v2.0.5) |
 

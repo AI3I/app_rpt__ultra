@@ -171,8 +171,11 @@ pull_file "${BACKUPDIR}/${MYNODE}/sounds/ids/" "${SNDID}/"
 # the running config matches what is on disk); an hourly reload with nothing
 # new would only disturb a node that is in service.
 if [[ $applied -gt 0 ]]; then
-    sleep 5
+    wait_quiet # not in the middle of a transmission
     sudo asterisk -rx "module reload" || log_error "Asterisk module reload failed"
+    # The pulled rpt.conf has the hub's settings, not this node's operating
+    # mode, and the reload put the control state back to 0: apply the mode again
+    "$BINDIR/statekeeper.sh" reapply || log_error "statekeeper.sh reapply failed; the operating mode may not match rpt.conf"
 fi
 if [[ $allmon_applied -eq 1 ]]; then
     # restart, not reload: allmon3 only re-reads its node list (allmon3.ini) on start

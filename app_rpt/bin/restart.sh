@@ -25,7 +25,7 @@ case "${1:-}" in
 network) # Network Restart
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/start_internet"
-    sleep 2
+    wait_quiet
     systemctl restart NetworkManager
     exit 0
     ;;
@@ -36,6 +36,7 @@ lan|eth0) # Wireline Interface Restart (eth0: name used by existing rpt.conf fil
         exit 1
     fi
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_eth0"
+    wait_quiet
     ip link set "$landevice" down
     sleep 5
     ip link set "$landevice" up
@@ -48,6 +49,7 @@ wlan|wlan0) # Wireless Interface Restart (wlan0: name used by existing rpt.conf 
         exit 1
     fi
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_wlan0"
+    wait_quiet
     ip link set "$wlandevice" down
     sleep 5
     ip link set "$wlandevice" up
@@ -56,14 +58,14 @@ wlan|wlan0) # Wireless Interface Restart (wlan0: name used by existing rpt.conf 
 openvpn) # OpenVPN Restart (if installed and enabled)
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_v_p_n"
-    sleep 5
+    wait_quiet
     systemctl restart openvpn@client
     exit 0
     ;;
 wireguard) # WireGuard Restart (if installed and enabled)
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_v_p_n"
-    sleep 5
+    wait_quiet
     systemctl restart wg-quick@wg0
     exit 0
     ;;

@@ -25,14 +25,16 @@ case "$1" in
 restart) # Restart Asterisk
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_controller"
-    sleep 5
+    wait_quiet
     systemctl restart asterisk
     ;;
 reload) # Reload Asterisk
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/controller_calibrate"
-    sleep 2
+    wait_quiet
     asterisk -rx "module reload"
+    sleep 2
+    "$BINDIR/statekeeper.sh" reassert || true
     ;;
 start) # Start Asterisk
     systemctl start asterisk
@@ -40,7 +42,7 @@ start) # Start Asterisk
 stop) # Stop Asterisk
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_controller"
-    sleep 5
+    wait_quiet
     systemctl stop asterisk
     ;;
 *) # Error

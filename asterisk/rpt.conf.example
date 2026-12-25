@@ -79,8 +79,8 @@ archiveformat=wav
 ; FORMAT:  xxxx = min hrs day mth dow
 
 ; Routine Schedules
-9002=30 06 * * *                                                                          ; Daytime Operations
-9003=30 22 * * *                                                                          ; Nighttime Operations
+9001=30 06 * * *                                                                          ; Day Operations
+9002=30 22 * * *                                                                          ; Night Operations
 9920=05 * * * *                                                                           ; Sync configuration from hub (child nodes only; hubs skip)
 
 [macro]
@@ -88,17 +88,19 @@ archiveformat=wav
 1000=*509000#                                                                             ; Calls control operator macro 9000 to setup default operations
 
 ; Control Operator Macros
-9000=*C900#                                                                               ; Default Operations (Clean Up & Reset)
-9001=*C901#                                                                               ; Standard Operations
-9002=*C902#                                                                               ; Daytime Operations
-9003=*C903#                                                                               ; Nighttime Operations
-9004=*C904#                                                                               ; Tactical Operations
-9005=*C905#                                                                               ; Stealth Operations
-9006=*C906#                                                                               ; Severe Weather Operations
-9007=*C907#                                                                               ; Weather Operations
-9008=*C908#                                                                               ; Net Operations
-9009=*C909#                                                                               ; Long Tone Zero (LiTZ) Alert
-9010=*C910#                                                                               ; Grandfather Clock
+9000=*C900#                                                                               ; Automatic Operations (Clean Up & Reset)
+9001=*C901#                                                                               ; Day Operations
+9002=*C902#                                                                               ; Night Operations
+9003=*C903#                                                                               ; Net Operations
+9004=*C904#                                                                               ; Command Operations
+9005=*C905#                                                                               ; Limited Operations (links off)
+9006=*C906#                                                                               ; Service Operations
+9007=*C907#                                                                               ; Secure Operations
+9008=*C908#                                                                               ; Weather Alert Operations
+9009=*C909#                                                                               ; Severe Weather Operations
+9010=*C910#                                                                               ; Long Tone Zero (LiTZ) Alert
+9011=*C911#                                                                               ; Grandfather Clock
+9012=*C912#                                                                               ; Announce the operating mode
 7101=*8396#                                                                               ; Provide warning of one minute for impending net (slot 96)
 7102=*8397#                                                                               ; Provide warning of five minutes for impending net (slot 97)
 7103=*8398#                                                                               ; Provide warning of ten minutes for impending net (slot 98)
@@ -127,7 +129,7 @@ archiveformat=wav
 ; slpen    Sleep Mode Enable
 ; slpds    Sleep Mode Disable
 
-0=rptena,totena,apena,lnkena,skena,ufena,atdis,noicd,slpds                                ; Standard Operations
+0=rptena,totena,apena,lnkena,skena,ufena,atdis,noicd,slpds                                ; Automatic Operations
 1=rptena,totena,apena,lnkena,skena,ufena,atena,noicd,slpds                                ; Alternate Hang Timer
 2=rptena,totdis,apena,lnkena,skena,ufena,atdis,noicd,slpds                                ; Time-Out Timer Disabled
 3=rptena,totdis,apena,lnkena,skena,ufena,atena,noicd,slpds                                ; Time-Out Timer Disabled, Alternate Hang Timer
@@ -136,7 +138,7 @@ archiveformat=wav
 6=rptena,totena,apena,lnkdis,skena,ufena,atdis,noice,slpds                                ; Linking Disabled, Incoming Connections Disabled
 7=rptena,totena,apena,lnkena,skdis,ufena,atdis,noicd,slpds                                ; Scheduler Disabled
 8=rptena,totena,apdis,lnkena,skena,ufena,atdis,noicd,slpds                                ; Autopatch Disabled, All User Functions & Features Disabled
-9=rptdis,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds                                ; Stealth Operations
+9=rptdis,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds                                ; Secure Operations
 
 [txlimits]
 E=0.1357-0.1378,0.472-0.479,1.800-2.000,3.600-4.000,5.3305,5.3465,5.357,5.3715,5.4035,7.125-7.300,14.150-14.300,18.110-18.168,21.200-21.450,24.930-24.990,28.300-29.700,50.100-54.000,144.1-148.000,222.000-225.000,420.000-450.000,902.000-928.000,1240.000-1300.000
@@ -308,8 +310,16 @@ patchdown=rpt/callterminated
 3=ilink,3                                                                                 ; Connect specified link in transceive mode
 4=ilink,4                                                                                 ; Enter command mode on specific link
 50=macro,4                                                                                ; Prefix to call stored macros (4 digit length)
-; 51-59 = Reserved for future use
-; 60    = Reserved for autodial slots
+51=autopatchup,context=mailwriter,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Leave mail ( *51 + to box + from box + message 0-9 [+ up to 8 digits] )
+52=autopatchup,context=mailreader,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Read mail ( *52 + box )
+53=autopatchup,context=mailclear,noct=0,farenddisconnect=1,dialtime=10000,quiet=1         ; Clear mail ( *53 + box )
+54=autopatchup,context=demoreader,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Demonstration message with callsign ( *54 + message 1-5 + box )
+55=cmd,/opt/app_rpt/bin/mailkeeper.sh list                                                ; Announce who has mail
+56=autopatchup,context=mailpreview,noct=0,farenddisconnect=1,dialtime=10000,quiet=1       ; Preview predefined mail message ( *56 + 0-9 = slot 40-49 )
+57=cmd,/opt/app_rpt/bin/saymsg.sh rpt/version :version                                    ; Announce app_rpt__ultra version
+58=autopatchup,context=padtest,noct=0,farenddisconnect=1,dialtime=10000,quiet=1          ; Touch-Tone pad test ( *58 + keys )
+59=cmd,/opt/app_rpt/bin/sigreport.sh                                                     ; Signal report test (keep talking after *59; plays back, then the S reading)
+60=autopatchup,context=autodial,noct=1,farenddisconnect=1,dialtime=10000,quiet=1          ; Autodial ( *60 + slot, see autodialers.txt; *D hangs up )
 61=ilink,11                                                                               ; Disconnect a persistent link
 62=ilink,12                                                                               ; Connect persistent link in monitor only mode
 63=ilink,13                                                                               ; Connect persistent link in transceive mode
@@ -342,8 +352,10 @@ patchdown=rpt/callterminated
 
 9=autopatchup,context=e911,noct=1,farenddisconnect=1,dialtime=900000,quiet=0              ; Refer to emergency_autodials.txt ( *9 + slot )
 
-A=autopatchup,context=pbx,noct=1,farenddisconnect=1,dialtime=300000,quiet=0               ; Autopatch ( *A + number )
+A=autopatchup,context=autopatch,noct=1,farenddisconnect=1,dialtime=300000,quiet=0         ; Autopatch ( *A + number, read back first; *AA redials )
 D=autopatchdn                                                                             ; Disconnect Autopatch ( *D )
+
+B=autopatchup,context=remotebase,noct=0,farenddisconnect=1,dialtime=10000,quiet=1         ; Remote base ( *B + command; see remotebase.sh )
 
 C60=autopatchup,context=ctwriter,noct=0,farenddisconnect=1,dialtime=10000,quiet=1         ; Modify/write courtesy tones (ctwriter.sh)
 C61=autopatchup,context=unlinkedct,noct=0,farenddisconnect=1,dialtime=10000,quiet=1       ; Change courtesy tone for 'unlinkedct'
@@ -351,17 +363,19 @@ C62=autopatchup,context=linkunkeyct,noct=0,farenddisconnect=1,dialtime=10000,qui
 C63=autopatchup,context=remotect,noct=0,farenddisconnect=1,dialtime=10000,quiet=1         ; Change courtesy tone for 'remotect'
 C70=autopatchup,context=msgwriter,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Message writer (msgwriter.sh)
 
-C900=cmd,sudo /opt/app_rpt/bin/statekeeper.sh default                                     ; Default Operations (Clean Up & Reset)
-C901=cmd,sudo /opt/app_rpt/bin/statekeeper.sh standard                                    ; Standard Operations
-C902=cmd,sudo /opt/app_rpt/bin/statekeeper.sh daytime                                     ; Daytime Operations
-C903=cmd,sudo /opt/app_rpt/bin/statekeeper.sh nighttime                                   ; Nighttime Operations
-C904=cmd,sudo /opt/app_rpt/bin/statekeeper.sh tactical                                    ; Tactical Operations
-C905=cmd,sudo /opt/app_rpt/bin/statekeeper.sh stealth                                     ; Stealth Operations
-C906=cmd,sudo /opt/app_rpt/bin/statekeeper.sh severeweather                               ; Severe Weather Operations
-C907=cmd,sudo /opt/app_rpt/bin/statekeeper.sh weatheralert                                ; Weather Operations
-C908=cmd,sudo /opt/app_rpt/bin/statekeeper.sh net                                         ; Net Operations
-C909=cmd,sudo /opt/app_rpt/bin/statekeeper.sh litzalert                                   ; Long Tone Zero (LiTZ) Alert
-C910=cmd,sudo /opt/app_rpt/bin/statekeeper.sh clock                                       ; Grandfather Clock
+C900=cmd,sudo /opt/app_rpt/bin/statekeeper.sh automatic                                   ; Automatic Operations (Clean Up & Reset)
+C901=cmd,sudo /opt/app_rpt/bin/statekeeper.sh day                                         ; Day Operations
+C902=cmd,sudo /opt/app_rpt/bin/statekeeper.sh night                                       ; Night Operations
+C903=cmd,sudo /opt/app_rpt/bin/statekeeper.sh net                                         ; Net Operations
+C904=cmd,sudo /opt/app_rpt/bin/statekeeper.sh command                                     ; Command Operations
+C905=cmd,sudo /opt/app_rpt/bin/statekeeper.sh limited                                     ; Limited Operations (links off)
+C906=cmd,sudo /opt/app_rpt/bin/statekeeper.sh service                                     ; Service Operations
+C907=cmd,sudo /opt/app_rpt/bin/statekeeper.sh secure                                      ; Secure Operations
+C908=cmd,sudo /opt/app_rpt/bin/statekeeper.sh weatheralert                                ; Weather Alert Operations
+C909=cmd,sudo /opt/app_rpt/bin/statekeeper.sh severeweather                               ; Severe Weather Operations
+C910=cmd,sudo /opt/app_rpt/bin/statekeeper.sh litzalert                                   ; Long Tone Zero (LiTZ) Alert
+C911=cmd,sudo /opt/app_rpt/bin/statekeeper.sh clock                                       ; Grandfather Clock
+C912=cmd,sudo /opt/app_rpt/bin/statekeeper.sh status                                      ; Announce the operating mode
 
 C93=autopatchup,context=statuscmds,noct=0,farenddisconnect=1,dialtime=10000,quiet=1       ; status commands
 C94=autopatchup,context=ilinkcmds,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; ilink commands

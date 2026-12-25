@@ -23,13 +23,40 @@ set -euo pipefail
 
 #    PURPOSE:  Ability to generate messages from CLI or DTMF dynamically without having to directly edit files.
 #
-#    CW ID:  00 D <CW character> * <CW character> * <CW character>                      ... uses characters.txt (2 digits)
-#    USAGE:  <MSG slot> D <vocabulary word> * <vocabulary word> * <vocabulary word>     ... uses vocabulary.txt (3 digits)
+#    CW ID:  00 D <CW character><CW character>...          ... uses characters.txt (2 digits each)
+#    USAGE:  <MSG slot> D <vocabulary word><vocabulary word>...  ... uses vocabulary.txt (3 digits each)
 #           ...'D' is a delimiter from the CW ID or message slot
-#           ...'*' is a delimiter between characters or words
+#           ...codes are fixed width, so none is needed between them.  Over
+#              the air "*" can't be used (app_rpt takes it as the start of a
+#              new command); from the shell, "*" between codes still works:
+#              40D967751920 and 40D967*751*920 are the same message.
 
 if [[ -z "${1:-}" ]]; then
     die_with_error "No argument provided"
+fi
+
+# msgwriter.sh defaults: build each slot listed in defaultmessages.txt whose
+# file is missing or empty, silently (install.sh and upgrade.sh run this).
+# A slot that already has a message is never touched.
+if [[ "$1" == "defaults" ]]; then
+    defaults="${BASEDIR}/lib/defaultmessages.txt"
+    [[ -f "$defaults" ]] || die "$defaults is missing; no default messages built"
+    built=0
+    while read -r dslot words; do
+        [[ "$dslot" =~ ^[0-9]{2}$ ]] && [[ -n "$words" ]] || continue
+        dmsg=$(grep "^${dslot} " "$MSGTBL" 2>/dev/null | head -1 | cut -d' ' -f2 || true)
+        if [[ -z "$dmsg" ]]; then
+            log_error "Default message for slot $dslot skipped: the slot is not in $MSGTBL"
+            continue
+        fi
+        [[ -s "${SOUNDS}/${dmsg}.ulaw" ]] && continue
+        if "$BINDIR/saymsg.sh" -f "${SOUNDS}/${dmsg}" $words; then
+            log "Default message built for slot $dslot ($dmsg): $words"
+            built=$((built + 1))
+        fi
+    done < <(grep -v '^[[:space:]]*#' "$defaults")
+    echo "Default messages built: $built"
+    exit 0
 fi
 
 idstring="${1:0:2}"
@@ -41,7 +68,17 @@ slot=$((10#$idstring))
 if [[ "${1:2:1}" != "D" ]]; then
     die_with_error "Invalid message format: $1 (expected <slot>D<codes>, nothing changed)"
 fi
-rewrite=$(echo "$1" | cut -d'D' -f2 | sed "s/*/ /g")
+codes="${1:3}"
+if [[ "$codes" == *"*"* ]]; then
+    rewrite="${codes//\*/ }"
+else
+    # Fixed width: 2-digit CW characters for the CW ID, 3-digit words otherwise
+    width=3
+    [[ "$idstring" == "00" ]] && width=2
+    [[ "$codes" =~ ^[0-9]+$ ]] && (( ${#codes} % width == 0 )) ||
+        die_with_error "Codes '$codes' are not ${width}-digit codes (slot $idstring not changed)"
+    rewrite=$(fold -w "$width" <<<"$codes" | tr '\n' ' ')
+fi
 cwmsg="${BASEDIR}/lib/cwmsg_${MYNODE}"
 voicemsg="${BASEDIR}/lib/voicemsg_${MYNODE}"
 
@@ -60,7 +97,11 @@ if [[ "$idstring" == "00" ]]; then
     fi
     sed -i "s/^idtalkover=.*$/idtalkover=|i$cwid/g" "$RPTCONF"
     : > "$cwmsg"
-    asterisk -rx "rpt localplay $MYNODE rpt/write_c_w_i_d"
+    log "CW ID written: $cwid"
+    # The CW ID lives in rpt.conf: reload app_rpt so it takes effect, before
+    # the announcement (a reload cuts off whatever app_rpt is playing).
+    reload_app_rpt
+    "$BINDIR/saymsg.sh" write C W I D
     exit 0
 else
     # Validate before writing: slot 50 (LiTZ alert) and 60-99 are system or
@@ -96,14 +137,16 @@ else
     fi
     mv -f "$tmpmsg" "${SOUNDS}/${msgid}.ulaw"
     : > "$voicemsg"
+    log "Message slot $idstring ($msgid) written"
+    # One readback built from the vocabulary, the slot read as a number:
+    # "write I D three", "write T M twelve", "write message forty".
     if [[ "$slot" -le 10 ]]; then
-        asterisk -rx "rpt localplay $MYNODE rpt/write_i_d"
+        what="I D"
     elif [[ "$slot" -le 19 ]]; then
-        asterisk -rx "rpt localplay $MYNODE rpt/write_t_m"
+        what="T M"
     else
-        asterisk -rx "rpt localplay $MYNODE rpt/write_message"
+        what="message"
     fi
-    sleep 1
-    "$BINDIR/speaktext.sh" "$idstring"
+    "$BINDIR/saymsg.sh" write $what "_male/$slot"
     exit 0
 fi

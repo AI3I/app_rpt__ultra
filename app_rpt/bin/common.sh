@@ -167,6 +167,38 @@ ast_cmd() {
     asterisk -rx "$*" 2>/dev/null || log_error "Asterisk command failed: $*"
 }
 
+# Wait until the node has stopped transmitting and receiving (both idle for
+# a second), at most $1 seconds (default 30).  A reload, restart or new
+# telemetry cuts off whatever app_rpt is playing, so wait for it to finish
+# instead of guessing how long it takes.
+# Usage: wait_quiet [max_seconds]
+wait_quiet() {
+    local max="${1:-30}" polls=0 idle=0 vars
+    sleep 1 # let telemetry just queued start
+    while ((polls < max * 2)); do
+        vars=$(asterisk -rx "rpt show variables $MYNODE" 2>/dev/null) || return 0
+        if grep -qE '^ *RPT_(TX|RX)KEYED=1' <<<"$vars"; then
+            idle=0
+        else
+            idle=$((idle + 1))
+            ((idle >= 2)) && return 0
+        fi
+        sleep 0.5
+        polls=$((polls + 1))
+    done
+    return 0
+}
+
+# Reload app_rpt, then put back what a reload undoes (the operating mode's
+# control state, telemetry and scheduler; statekeeper.sh reassert)
+# Usage: reload_app_rpt
+reload_app_rpt() {
+    wait_quiet
+    ast_cmd "module reload app_rpt.so" >/dev/null
+    sleep 2
+    "$BINDIR/statekeeper.sh" reassert >/dev/null 2>&1 || log_error "statekeeper.sh reassert failed after an app_rpt reload"
+}
+
 # Play a local audio file
 # Usage: ast_play "rpt/message"
 ast_play() {

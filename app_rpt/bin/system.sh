@@ -25,7 +25,7 @@ case "$1" in
 reboot) # Reboot System
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_system"
-    sleep 5
+    wait_quiet
     systemctl stop asterisk
     sleep 3
     reboot
@@ -34,7 +34,7 @@ reboot) # Reboot System
 halt) # Halt System
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_system"
-    sleep 10
+    wait_quiet
     systemctl stop asterisk
     sleep 3
     poweroff

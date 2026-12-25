@@ -23,25 +23,24 @@ source "%%BASEDIR%%/bin/common.sh"
 
 #    PURPOSE:  Allow changing courtesy tones from table of courtesy tones
 #    defined in rpt.conf (template: 00-99) and announce change locally.
+#    app_rpt is reloaded before the announcement, since a reload cuts off
+#    whatever it is playing.
 
 case "$1" in
 linkunkeyct)
     sed -i "s/^linkunkeyct=ct.*$/linkunkeyct=ct${2}/g" "$RPTCONF"
-    "${BINDIR}/speaktext.sh" "LUCT${2}"
-    sleep 5
-    asterisk -rx "module reload"
+    reload_app_rpt
+    "${BINDIR}/saymsg.sh" LUCT "_male/$((10#${2}))"
     ;;
 remotect)
     sed -i "s/^remotect=ct.*$/remotect=ct${2}/g" "$RPTCONF"
-    "${BINDIR}/speaktext.sh" "RMCT${2}"
-    sleep 5
-    asterisk -rx "module reload"
+    reload_app_rpt
+    "${BINDIR}/saymsg.sh" RMCT "_male/$((10#${2}))"
     ;;
 unlinkedct)
     sed -i "s/^unlinkedct=ct.*$/unlinkedct=ct${2}/g" "$RPTCONF"
-    "${BINDIR}/speaktext.sh" "ULCT${2}"
-    sleep 5
-    asterisk -rx "module reload"
+    reload_app_rpt
+    "${BINDIR}/saymsg.sh" ULCT "_male/$((10#${2}))"
     ;;
 *) # Error
     asterisk -rx "rpt localplay $MYNODE rpt/program_error"

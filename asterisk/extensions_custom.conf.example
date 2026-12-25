@@ -70,11 +70,129 @@ exten => _XX.,1,NoOp(Message Writer: ${EXTEN})
  same => n,Hangup()
 
 
+; Mailboxes & Demonstration Messages
+; Mailboxes (mailkeeper.sh; 2-digit boxes listed in mailboxes.txt)
+;   *51<to><from><n>[<digits>]   leave predefined message n (slot 40+n),
+;                                optionally followed by up to 8 digits
+;                                (no separator: "*" would start a new
+;                                command)
+;   *52<box>     read a mailbox
+;   *53<box>     clear a mailbox
+;   *56<n>       preview predefined message n
+;   (*55, who has mail, is a plain cmd function in rpt.conf)
+
+[mailwriter]
+exten => _XXXXX,1,NoOp(Mailbox Leave: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/mailkeeper.sh leave ${EXTEN})
+ same => n,Hangup()
+exten => _XXXXXX.,1,NoOp(Mailbox Leave: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/mailkeeper.sh leave ${EXTEN})
+ same => n,Hangup()
+
+[mailreader]
+exten => _XX,1,NoOp(Mailbox Read: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/mailkeeper.sh read ${EXTEN})
+ same => n,Hangup()
+
+[mailclear]
+exten => _XX,1,NoOp(Mailbox Clear: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/mailkeeper.sh clear ${EXTEN})
+ same => n,Hangup()
+
+[mailpreview]
+exten => _X,1,NoOp(Mailbox Preview: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/mailkeeper.sh preview ${EXTEN})
+ same => n,Hangup()
+
+; Demonstration messages (demoreader.sh)
+;   *54<n><box>  the mailbox's callsign, then demonstration message n (1-5 =
+;                slot 25-29); a demonstration message alone is *8325-*8329
+
+[demoreader]
+exten => _XXX,1,NoOp(Demonstration Message: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/demoreader.sh ${EXTEN})
+ same => n,Hangup()
+
+
+; Autodial (autodialer.sh; slots in autodialers.txt)
+;   *60<slot>    read back the slot's tag and number, then dial it through
+;                [pbx] like *A; *D hangs up
+
+[autodial]
+exten => _XXX,1,NoOp(Autodial: slot ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/autodialer.sh dial ${EXTEN})
+ same => n,GotoIf($["${SYSTEMSTATUS}" != "SUCCESS"]?done)
+ same => n,Set(ADNUM=${DB(autodial/${EXTEN})})
+ same => n,GotoIf($["${ADNUM}" = ""]?done)
+ same => n,Set(DB(autopatch/last)=${ADNUM})
+ same => n,Set(DB(autopatch/time)=${EPOCH})
+ same => n,Goto(pbx,${ADNUM},1)
+ same => n(done),Hangup()
+
+
+; Autopatch Readback & Redial (*A; autodialer.sh reads the number back)
+;   *A<number>   read the number back in groups, then dial it through [pbx]
+;                (dials 1.5 seconds after the last digit)
+;   *AA          redial the last number called (*A or *60) within 10 minutes
+;   A number [pbx] has no extension for is not read back or dialed.
+
+[autopatch]
+exten => _X,1,Set(APNUM=${EXTEN})
+ same => n,Goto(autopatch,dial,1)
+exten => _X.,1,Set(APNUM=${EXTEN})
+ same => n,Goto(autopatch,dial,1)
+exten => A,1,NoOp(Autopatch: redial)
+ same => n,Set(APNUM=${DB(autopatch/last)})
+ same => n,GotoIf($["${APNUM}" = "" | ${EPOCH} - 0${DB(autopatch/time)} > 600]?none)
+ same => n,Goto(autopatch,dial,1)
+ same => n(none),System(/opt/app_rpt/bin/saymsg.sh no number)
+ same => n,Hangup()
+exten => dial,1,NoOp(Autopatch: ${APNUM})
+ same => n,System(/opt/app_rpt/bin/autodialer.sh number ${APNUM})
+ same => n,GotoIf($["${SYSTEMSTATUS}" != "SUCCESS"]?done)
+ same => n,Set(DB(autopatch/last)=${APNUM})
+ same => n,Set(DB(autopatch/time)=${EPOCH})
+ same => n,Goto(pbx,${APNUM},1)
+ same => n(done),Hangup()
+
+
+; Touch-Tone pad test (*58)
+;   *58<keys>    reads back the keys decoded, 1.5 seconds after the last one
+;                (0-9 and A-D; * starts a new command and # ends one)
+
+[padtest]
+exten => _[0-9A-D],1,System(/opt/app_rpt/bin/saymsg.sh ${EXTEN})
+ same => n,Hangup()
+exten => _[0-9A-D].,1,System(/opt/app_rpt/bin/saymsg.sh ${EXTEN})
+ same => n,Hangup()
+
+
+; Remote Base (remotebase.sh; Kenwood TM-V71A / TM-D710 via 710.sh)
+;   *B0           read back          *B40          tone off
+;   *B0<mmm>      read memory        *B41<tone>    Tone (encode only)
+;   *B1<freq>     frequency (1)      *B42<tone>    CTCSS (encode + decode)
+;   *B2<mem>      recall memory      *B43<code>    DCS
+;   *B29<mmm>     store in memory    *B5<1|2|3>    power low/medium/high
+;   *B3<0|1|2>    simplex / - / +    *B6<1|2|A|B>  side A or B
+;   *B7<1|2|0>    link remote node transceive / monitor; unlink
+;   *B8<1|2|3>    FM / NFM / AM      *B9<0|1>      reverse off / on
+;   (1) four MHz digits, padded with 0: *B10146520 = 146.520, *B11296100 = 1296.100
+;   <tone> is a 2-digit ID (docs/TABLES.md; 12 = 100.0) or tenths of a hertz (1000)
+
+[remotebase]
+exten => _X,1,NoOp(Remote Base: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/remotebase.sh ${EXTEN})
+ same => n,Hangup()
+exten => _X.,1,NoOp(Remote Base: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/remotebase.sh ${EXTEN})
+ same => n,Hangup()
+
+
 ; Courtesy Tone Management
 
 [ctwriter]
 exten => _XX.,1,NoOp(Courtesy Tone Writer: ${EXTEN})
- same => n,System(/opt/app_rpt/bin/ctwriter.sh {$EXTEN})
+ same => n,System(/opt/app_rpt/bin/ctwriter.sh ${EXTEN})
  same => n,Hangup
 
 [linkunkeyct]

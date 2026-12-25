@@ -374,6 +374,16 @@ install_dependencies() {
         else
             print_success "jq already installed"
         fi
+
+        # Dire Wolf's atest decodes packets for the recordings page (optional;
+        # the package leaves its service disabled)
+        if ! command -v atest &>/dev/null; then
+            if apt-get install -y -qq --no-install-recommends direwolf; then
+                print_success "direwolf installed"
+            else
+                print_warning "Could not install direwolf; the recordings page won't show packets"
+            fi
+        fi
     else
         # Non-Debian systems
         if ! command -v crontab &>/dev/null; then
@@ -439,7 +449,7 @@ EOF
 create_directories() {
     print_step "Creating Directory Structure"
 
-    mkdir -p "$DEST_DIR"/{bin,lib,util,backups}
+    mkdir -p "$DEST_DIR"/{bin,lib,lib/say,util,backups}
     mkdir -p /opt/asterisk
     mkdir -p /etc/asterisk/custom
 
@@ -690,14 +700,20 @@ install_asterisk_configs() {
 
     local asterisk_dir="/etc/asterisk"
 
+    # The templates ship as *.example (since v2.0.5); older trees used the bare names
+    local rpt_src="$SOURCE_ASTERISK/rpt.conf.example"
+    [[ -f "$rpt_src" ]] || rpt_src="$SOURCE_ASTERISK/rpt.conf"
+    local ext_src="$SOURCE_ASTERISK/extensions_custom.conf.example"
+    [[ -f "$ext_src" ]] || ext_src="$SOURCE_ASTERISK/extensions_custom.conf"
+
     # Install rpt.conf template
-    if [[ -f "$SOURCE_ASTERISK/rpt.conf" ]]; then
+    if [[ -f "$rpt_src" ]]; then
         local rpt_dest="$asterisk_dir/rpt.conf"
         if [[ -f "$rpt_dest" ]]; then
             print_warning "rpt.conf exists, saving template as rpt.conf.app_rpt_ultra"
-            cp "$SOURCE_ASTERISK/rpt.conf" "$rpt_dest.app_rpt_ultra"
+            cp "$rpt_src" "$rpt_dest.app_rpt_ultra"
         else
-            cp "$SOURCE_ASTERISK/rpt.conf" "$rpt_dest"
+            cp "$rpt_src" "$rpt_dest"
         fi
 
         # Update placeholders in rpt.conf
@@ -710,8 +726,8 @@ install_asterisk_configs() {
     fi
 
     # Install extensions_custom.conf
-    if [[ -f "$SOURCE_ASTERISK/extensions_custom.conf" ]]; then
-        cp "$SOURCE_ASTERISK/extensions_custom.conf" "$asterisk_dir/custom/extensions.conf"
+    if [[ -f "$ext_src" ]]; then
+        cp "$ext_src" "$asterisk_dir/custom/extensions.conf"
         sed -i "s|/opt/app_rpt|$DEST_DIR|g" "$asterisk_dir/custom/extensions.conf"
     fi
 
@@ -814,6 +830,8 @@ install_crontab() {
 0 0 * * *      $DEST_DIR/bin/datekeeper.sh      >/dev/null 2>&1
 0 0 * * *      $DEST_DIR/bin/datadumper.sh      >/dev/null 2>&1
 * * * * *      $DEST_DIR/bin/recordkeeper.sh    >/dev/null 2>&1
+15 * * * *     $DEST_DIR/bin/mailkeeper.sh purge >/dev/null 2>&1
+@reboot        sleep 90 && $DEST_DIR/bin/statekeeper.sh reassert >/dev/null 2>&1
 EOF
 
     crontab -u "$OWNER_USER" "$crontab_file" || { rm -f "$crontab_file"; die_with_error "Failed to install crontab"; }
@@ -877,6 +895,10 @@ run_initial_setup() {
     # Generate today's date
     print_info "Generating current date announcement..."
     sudo -u "$OWNER_USER" "$DEST_DIR/bin/datekeeper.sh" 2>/dev/null || true
+
+    # Canned mailbox and demonstration messages (lib/defaultmessages.txt)
+    print_info "Building default messages..."
+    sudo -u "$OWNER_USER" "$DEST_DIR/bin/msgwriter.sh" defaults 2>/dev/null || true
 
     print_success "Initial setup complete"
 }

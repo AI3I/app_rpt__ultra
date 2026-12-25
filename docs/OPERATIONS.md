@@ -11,18 +11,21 @@ Here are the most frequently used commands you'll want to memorize or program in
 
 ### System State Control
 ```
-*C900#  - Default operations (reset to normal)
-*C901#  - Standard operations
-*C902#  - Daytime operations
-*C903#  - Nighttime operations
-*C904#  - Net operations (brief, relaxed timers)
-*C905#  - Tactical operations
-*C906#  - Weather alert mode
-*C907#  - Severe weather mode (aggressive)
-*C908#  - Stealth mode (no telemetry except CW ID)
-*C909#  - LiTZ alert (page control operators)
-*C910#  - Grandfather clock
+*C900#  - Automatic operations (normal; also clears a weather alert and resets link settings)
+*C901#  - Day operations (scheduled 06:30)
+*C902#  - Night operations (scheduled 22:30; autopatch off)
+*C903#  - Net operations (no time-out, net courtesy tone)
+*C904#  - Command operations (formerly tactical)
+*C905#  - Limited operations (all links dropped, no linking or incoming connections)
+*C906#  - Service operations (scheduler, kerchunk and alerts off while you work)
+*C907#  - Secure operations (transmitter off, silent; formerly stealth)
+*C908#  - Weather alert (normally set by weatheralert.sh)
+*C909#  - Severe weather alert (normally set by weatheralert.sh)
+*C910#  - LiTZ alert (page control operators)
+*C911#  - Grandfather clock
+*C912#  - Announce the operating mode ("mode net operation")
 ```
+Each mode is a complete profile in `lib/states/` (see [REFERENCE.md](REFERENCE.md#statekeepersh)), so a mode always comes out the same whichever mode came before it. Weather alerts sit on top of the current mode and return to it when they clear.
 
 ### Message Playback (Slot System)
 ```
@@ -38,6 +41,130 @@ Common slots:
 *8398#  - Slot 98: "Net in 10 minutes"
 *8399#  - Slot 99: "Net in 15 minutes"
 ```
+
+### Readbacks
+```
+*57     - app_rpt__ultra version ("version 2 point 0 point 13")
+*79     - app_rpt (Asterisk module) version
+*81     - Current time
+*82     - Current date
+*58KKK  - Touch-Tone pad test: reads back the keys decoded ("1 2 3 A"), 1.5 seconds
+          after the last one.  0-9 and A-D only: * starts a new command, # ends one.
+*59     - Signal report test (below)
+```
+
+#### Signal report test (`*59`)
+Key up, send `*59`, keep talking, then unkey: the rest of that transmission is played back, so you hear how you sound through the repeater (app_rpt's "parrot once"). With an RSSI source set up (`SIGREPORT_RSSI` in `config.ini`), the controller also measures your signal while you talk and, after the playback, reads it out as an S-meter would: "S 7", "S 9", "S 9 plus 20 D B". The RSSI voltage is converted to dBm with a two-point calibration (`SIGREPORT_CAL`) and to S-units from `SIGREPORT_S9` (-93 dBm above 30 MHz, 6 dB per S-unit). `sigreport.sh read` prints one reading for calibration. See [REFERENCE.md](REFERENCE.md#sigreportsh) for the hardware.
+
+#### RC-850 demonstration messages
+The RC-850's demo prefix played the stored IDs, the time and the firmware level. Here those are message slots, played with `*83`:
+
+|RC-850 demo|Here|
+|-|-|
+|0 Initial ID|`*8301`-`*8303`|
+|1 Forced CW ID|`*8300`|
+|2 Anxious ID|`*8304`|
+|3-5 Pending ID 1-3|`*8305`-`*8307` (pending 4-5: `*8308`, `*8309`)|
+|6 Special ID|`*8310`|
+|7-8 Timeout / timeout clear|_none_ (app_rpt has no such messages)|
+|9 Time of day|`*81`|
+|`*` Firmware revision|`*57` (app_rpt__ultra), `*79` (app_rpt)|
+|`**`1-5 Bulletin board|`*8320`-`*8324`|
+|Call slot + demo tag|`*54` (below)|
+
+### Mailboxes
+Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <callsign>`). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 8 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
+```
+*51TTFFN        - Leave message N (slot 4N) for box TT from box FF
+*51TTFFNDDDD    - ...followed straight on by up to 8 digits
+                  e.g. *51060545551212 leaves slot 44 for box 06 from
+                  box 05, with "5 5 5 1 2 1 2"
+*52BB           - Read mailbox BB: callsign, count, then each message:
+                  from whom, when ("today at 3 15 p m"), the message
+                  and any digits
+*53BB           - Clear mailbox BB
+*55             - Who has mail: "messages for ..." or "no messages"
+*56N            - Preview predefined message N (slot 4N)
+```
+The ten messages ship with defaults, built into each slot only while it's empty (your own recordings are never replaced; `lib/defaultmessages.txt`):
+
+|N|Slot|Default|
+|-|-|-|
+|0|40|please call me|
+|1|41|call me at ... (follow with a phone number)|
+|2|42|call me on ... (follow with a frequency)|
+|3|43|call me on node ... (follow with a node number)|
+|4|44|call me tonight|
+|5|45|call me tomorrow|
+|6|46|please call home|
+|7|47|meet me on the net tonight|
+|8|48|club meeting tonight|
+|9|49|thank you|
+
+Every action is read back, e.g. "message for W B 6 X Y Z from W A 6 A B C, thank you". Leaving the same mail twice keeps one copy. While anyone has mail, "messages for <callsign> ..." plays as a tail message (`MAILTAIL`). Mail older than `MAILRETAIN` days (default 7) is removed hourly.
+
+Key the digits after a command without pausing: when a shorter entry is already complete (`*51TTFFN` before the digits), app_rpt waits only 1.5 seconds for more. Never key `*` inside a command's digits: app_rpt takes it as the start of a new command, and the rest of the digits run as that command.
+
+### Demonstration Messages
+Slots 25-29 (`custom/demonstration_1`-`5`) hold demonstration messages, programmed like any other slot (`*C7025D...`). `*54` is the RC-850's "demo tag": a mailbox's callsign from `mailboxes.txt`, then the message, so "is one sexy ham radio operator" becomes "K4ABC ... is one sexy ham radio operator". A demonstration message on its own is `*8325`-`*8329`. Defaults, built only into empty slots: 1 "is one sexy ham radio operator", 2 "is a bozo", 3 "is grouchy today", 4 "congratulations", 5 "is net control".
+```
+*54NBB   - Speak mailbox BB's callsign, then demonstration message N (1-5)
+           e.g. *54100 -> callsign of box 00 + slot 25
+```
+
+### Autodial
+Autodial slots are 3-digit numbers in `/opt/app_rpt/lib/autodialers.txt`, one per line: `<slot> <number> <tag ...>`:
+```
+100 4125551212 MYC4LL mobile
+101 7245551212 MYC4LL home
+```
+`*60` reads the slot back, tag first, then the number in groups ("M Y C 4 L L mobile ... 4 1 2 ... 5 5 5 ... 1 2 1 2"), and dials it through the node's `[pbx]` context, as `*A` would. `*D` hangs up.
+```
+*60SSS   - Autodial slot SSS
+```
+In the tag, capitals and digits are spelled out and lowercase words are spoken from the `_male` vocabulary (`sounds/_male`). A lowercase word that isn't there is spelled instead, and logged. Dialing needs a working `[pbx]` context (a phone route) on the node; without one, the slot is read back and the call goes nowhere. The emergency autodial slots (`emergency_autodialers.txt`, `*9`) are separate and unchanged.
+
+### Autopatch Readback & Redial
+`*A` reads the number back in groups before dialing it ("4 1 2 ... 5 5 5 ... 1 2 1 2"), as the RC-850 and CAT controllers did. The number is dialed 1.5 seconds after the last digit. A number the node's `[pbx]` context has no match for is refused with "program error" and not dialed.
+```
+*A<number>  - Read the number back, then dial it
+*AA         - Redial the last number called with *A or *60, within 10 minutes
+              ("no number" when there isn't one)
+*D          - Hang up
+```
+
+### Remote Base (`*B`)
+A Kenwood TM-V71A or TM-D710G/GA on its own USB interface, controlled over its PC port by `710.sh` from [AI3I/Kenwood](https://github.com/AI3I/Kenwood). Every change is read back: side, frequency, offset direction and amount, tone, modulation (when not FM), reverse and power, e.g. "remote side A 1 4 6 point 9 4 0 minus 6 0 0 kilo hertz encode 1 0 0 point 0 power high".
+```
+*B0           Read back the remote's setting
+*B0MMM        Read memory MMM (3 digits) without changing to it
+*B1MMMMFFF    Frequency: four MHz digits (padded with 0), then the rest:
+              *B10146520 = 146.520, *B104460125 = 446.0125,
+              *B11296100 = 1296.100 (23 cm, side B receive only).
+              Standard offset applied (RBAUTOOFFSET). Same band only:
+              recall a memory to change bands
+*B2M          Recall memory M (1-3 digits)
+*B29MMM       Store the current setting in memory MMM (3 digits)
+*B30/31/32    Simplex / minus / plus (standard offset if none is set)
+*B40          Tone off
+*B41TT        Tone (encode only) by table ID: *B4112 = 100.0
+*B41TTTT      ...or by tenths of a hertz: *B411000 = 100.0
+*B42TT        CTCSS (encode and decode) by table ID: *B4208 = 88.5
+*B42TTTT      ...or by tenths of a hertz: *B42885 = 88.5
+              (tone IDs: docs/TABLES.md, Remote Base Tones)
+*B43CCC       DCS by code: *B43023
+*B51/52/53    Power low / medium / high
+*B61/62       Side A / B (also *B6A, *B6B); PTT and control follow
+*B71/72/70    Link the remote's node transceive / monitor only; unlink
+*B81/82/83    FM / NFM / AM (AM is for the air band)
+*B90/91       Reverse off / on
+```
+
+**Setting it up:**
+1. Install [AI3I/Kenwood](https://github.com/AI3I/Kenwood) so `710.sh`, `710.py` and `client710.py` are together (e.g. clone it to `/opt/Kenwood` and link `710.sh` to `/usr/local/bin/710.sh`), with `python3-serial` and `bc`. Set the radio's PC port speed to 57600. The `asterisk` user must be in the `dialout` group.
+2. Give the radio's USB audio interface its own private node: a `simpleusb.conf` device stanza and an `rpt.conf` node stanza (`rxchannel=SimpleUSB/<device>`, `duplex=0`), with the node listed in `[nodes]`.
+3. In `config.ini`, set `RBNODE` to that node number. Set `RBPORT` if more than one USB serial cable is plugged in, and set `RBCTL` if `710.sh` is somewhere other than `/usr/local/bin`.
+4. Test from the shell: `sudo -u asterisk /opt/app_rpt/bin/remotebase.sh 0`.
 
 ### ID and Tail Message Control
 ```
@@ -57,17 +184,17 @@ Common slots:
 
 ```bash
 # Via DTMF:
-*C902#    # Switch to daytime mode
+*C901#    # Switch to day operations
 
 # Or via command line (remote management):
-ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh daytime"
+ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh day"
 ```
 
 **What happens automatically:**
 - Tail messages switch to daytime rotation
 - Timers adjust for active operations
 - Temperature announcements enabled
-- System state changes to "daytime"
+- Operating mode changes to "day"
 
 ### Scenario 2: Preparing for a Net
 
@@ -95,7 +222,7 @@ ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh 
 
 **At net start:**
 ```
-*C904#    # Switch to net mode
+*C903#    # Switch to net mode
 ```
 
 **What net mode does:**
@@ -106,7 +233,7 @@ ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh 
 
 **After net ends:**
 ```
-*C900#    # Return to default operations
+*C900#    # Return to automatic operations
 ```
 
 ### Scenario 3: Weather Alert Response
@@ -119,8 +246,8 @@ ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh 
 
 **Manual weather alert invocation:**
 ```
-*C906#    # Weather alert mode (routine)
-*C907#    # Severe weather mode (aggressive)
+*C908#    # Weather alert (routine)
+*C909#    # Severe weather alert (aggressive)
 ```
 
 **Check current weather:**
@@ -143,29 +270,28 @@ ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh 
 *C900#    # weatheralert.sh will auto-clear when alert expires
 ```
 
-### Scenario 4: Tactical Operations
+### Scenario 4: Command Operations
 
-**Goal**: Minimal telemetry, distinct courtesy tone, emergency-ready
+**Goal**: An event or emergency net with a distinct courtesy tone and no interruptions
 
 ```
-*C905#    # Tactical mode
-*C804#    # Disable tail messages (optional - already suppressed)
+*C904#    # Command operations (formerly tactical)
 ```
 
-**What tactical mode does:**
-- Tactical courtesy tone
-- Suppresses time/temp announcements
-- Keeps essential IDs only
-- Adjusts timers for rapid communication
+**What command operations do:**
+- Command courtesy tone (`CTTAC` in config.ini)
+- Special ID in place of the normal IDs
+- Tail messages only once an hour
+- Scheduler, kerchunk monitoring and NWS alert handling off
 
-**If complete radio silence needed (except CW ID):**
+**If complete radio silence is needed (transmitter off):**
 ```
-*C908#    # Stealth mode
+*C905#    # Secure operations (formerly stealth)
 ```
 
 **Return to normal:**
 ```
-*C900#    # Default operations
+*C900#    # Automatic operations
 ```
 
 ## Utility Scripts Reference
@@ -228,6 +354,27 @@ These user-facing utilities aren't in cron but are available for manual invocati
 **Use case**: Spelling out callsigns, IP addresses, serial numbers, or short identifiers
 
 **Note**: This script spells character-by-character, it does NOT speak full words. For word-based speech, use the TMS5220 vocabulary files directly (see TABLES.md) or record custom messages with `msgwriter.sh`.
+
+### saymsg.sh
+**Purpose**: Say a phrase built from sound files, vocabulary words and spelled text. The readbacks (`*57`, `*81`, `*82`, mail, `*54`, `*60`) all use it.
+
+**Usage:**
+```bash
+/opt/app_rpt/bin/saymsg.sh <token> ...             # say it on the node
+/opt/app_rpt/bin/saymsg.sh -f <file> <token> ...   # only build <file>.ulaw
+
+# Examples:
+/opt/app_rpt/bin/saymsg.sh rpt/current_time        # the time (*81)
+/opt/app_rpt/bin/saymsg.sh rpt/version :version    # "version 2 point 0 point 13" (*57)
+/opt/app_rpt/bin/saymsg.sh AI3I mobile             # "A I 3 I mobile"
+```
+
+**Tokens** (separated by spaces):
+- Contains `/`: a sound file under `/opt/app_rpt/sounds` (no `.ulaw`), e.g. `rpt/current_time`, `custom/mailbox_0`, `_male/15`
+- All lowercase: a word from `sounds/_male` (`home`, `police`, `a_m`); one that isn't there is spelled out and logged
+- Anything else: spelled like `speaktext.sh` (letters, digits, `. + - = @ # *`)
+- `,`: a short pause
+- `:version`: the app_rpt__ultra version
 
 ### gpio.sh
 **Purpose**: Control GPIO pins for external hardware (relays, indicators, sensors)
@@ -331,7 +478,7 @@ sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh weatheralert
 sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh severeweather
 
 # Return to normal
-sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh default
+sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh automatic
 ```
 
 ### Scenario: Scheduled State Changes
@@ -342,17 +489,17 @@ sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh default
 ```ini
 [schedule]
 ; At 0700 local time, switch to daytime
-0 7 * * * = C902    ; Daytime mode
+0 7 * * * = C901    ; Day operations
 
 ; At 2200 local time, switch to nighttime
-0 22 * * * = C900   ; Default (or use C903 for nighttime)
+0 22 * * * = C902   ; Night operations
 ```
 
 **Method 2: Cron job**
 ```bash
 # Add to asterisk user crontab:
-0 7 * * *    /opt/app_rpt/bin/statekeeper.sh daytime
-0 22 * * *   /opt/app_rpt/bin/statekeeper.sh default
+0 7 * * *    /opt/app_rpt/bin/statekeeper.sh day
+0 22 * * *   /opt/app_rpt/bin/statekeeper.sh night
 ```
 
 **Why use scheduler vs. cron?**
@@ -375,7 +522,7 @@ sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh default
 2. **Create macro in `rpt.conf`:**
    ```ini
    [macro]
-   9900=*8325#*C904#    ; Play slot 25, then switch to net mode
+   9900=*8325#*C903#    ; Play slot 25, then switch to net mode
    ```
 
 3. **Use it:**
@@ -541,8 +688,8 @@ while true; do
         # Send two-tone page
         asterisk -rx "rpt localplay 1999 |it330,569,3000"
 
-        # Switch to tactical mode
-        /opt/app_rpt/bin/statekeeper.sh tactical
+        # Switch to command operations
+        /opt/app_rpt/bin/statekeeper.sh command
 
         # Wait for button release
         sleep 5

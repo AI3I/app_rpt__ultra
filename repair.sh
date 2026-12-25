@@ -537,7 +537,8 @@ check_script_files() {
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh"
+        "weatherkeeper.sh" "wireless.sh" "mailkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "saymsg.sh" "autodialer.sh" "sigreport.sh"
     )
 
     local missing_scripts=()
@@ -913,6 +914,7 @@ check_cron_jobs() {
 */15 * * * *   $INSTALL_BASE/bin/weatherkeeper.sh   >/dev/null 2>&1
 0 0 * * *      $INSTALL_BASE/bin/datekeeper.sh      >/dev/null 2>&1
 0 0 * * *      $INSTALL_BASE/bin/datadumper.sh      >/dev/null 2>&1
+15 * * * *     $INSTALL_BASE/bin/mailkeeper.sh purge >/dev/null 2>&1
 CRON
 crontab -u asterisk /tmp/crontab.$$
 rm -f /tmp/crontab.$$"; then
@@ -936,6 +938,7 @@ rm -f /tmp/crontab.$$"; then
         "weatherkeeper.sh"
         "datekeeper.sh"
         "datadumper.sh"
+        "mailkeeper.sh"
     )
 
     local crontab_content
