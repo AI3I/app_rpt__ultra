@@ -4,7 +4,7 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
-## [Unreleased]
+## [2.0.14] - 2026-12-25
 
 ### Added
 - **40 more courtesy tones and five more sound effects** — Every slot from 01 to 95 is now filled, each with a different one. None of the tones goes below 300 Hz, clear of CTCSS filtering; one that did is an octave higher.
