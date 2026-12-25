@@ -161,25 +161,25 @@ TMTIMEX=3600000
 #    Courtesy Tone Settings
 # ==============================================================================
 # System Unlinked ("unlinkedct")
-CTUNL=ct20
+CTUNL=ct51
 # Remote Telemetry ("remotect")
-CTRMT=ct16
+CTRMT=ct47
 # Link Unkeyed ("linkunkeyct")
-CTUNK=ct17
+CTUNK=ct50
 # Severe Weather Alert
-CTSWX=ct21
+CTSWX=ct52
 # Weather Alert
-CTWXA=ct20
+CTWXA=ct51
 # Command Operations (formerly tactical)
-CTTAC=ct22
+CTTAC=ct66
 # Secure Operations (formerly stealth)
 CTSTL=ct00
 # Net Operations
-CTNET=ct41
+CTNET=ct89
 # Limited Operations (Morse L)
-CTLIM=ct45
+CTLIM=ct95
 # Service Operations (Morse T)
-CTSVC=ct49
+CTSVC=ct87
 
 # ==============================================================================
 #    System State Settings

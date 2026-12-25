@@ -4,6 +4,20 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **40 more courtesy tones and five more sound effects** — Every slot from 01 to 95 is now filled, each with a different one. None of the tones goes below 300 Hz, clear of CTCSS filtering; one that did is an octave higher.
+- **Fading courtesy tones fade cleanly** — Five that faded by beating two close tones (08-12 before) no longer swell first; same notes, in 53-57. The sixth (13) gives way to a two-note chime in 67.
+
+### Changed
+- **Courtesy tones are sorted, so most slot numbers changed** — 01-77 are tones, single tones before two-tone ones, each from the fewest notes to the most; 78-85 are sound effects and 86-95 Morse letters. `upgrade.sh` moves every setting that names a tone (`CT*` in `config.ini`; `unlinkedct`, `linkunkeyct` and `remotect` in `rpt.conf`) to its new number, on the node and in the hub's per-node copies, so each mode sounds as before. Slots with your own contents are kept. Numbers keyed by hand (`*C61`-`*C63`) are the new ones.
+
+### Fixed
+- **A failed upgrade left the new `rpt.conf` in place** — The rollback now restores it along with `config.ini`.
+
+---
+
 ## [2.0.13] - 2026-12-25
 
 RC-850-style mailboxes, autodial and readbacks, pad and signal report tests, complete operating-mode profiles, a remote base, and packets on the recordings page.

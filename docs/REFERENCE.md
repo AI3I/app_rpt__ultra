@@ -386,6 +386,8 @@ ctwriter.sh 12C660A880A150A4096      # over the air: *C6012C660A880A150A4096
 ```
 > [!TIP]
 > _ctwriter.sh_ is `*C60` in the shipped _rpt.conf_, so courtesy tones can be written from your radio's keypad: `*C60` + slot + type + value.
+>
+> Every slot from 01 to 95 ships filled, so writing one replaces what is there. The slots in use are the `CT*` settings in _config.ini_ and `unlinkedct`, `linkunkeyct` and `remotect` in _rpt.conf_; upgrades keep the ones you write.
 ### ctkeeper.sh
 #### BY INVOCATION ONLY
 This script lends the ability to select from 95 different courtesy tones to suit your needs.

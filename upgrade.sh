@@ -958,6 +958,114 @@ renumber_mode_functions() {
     return 0
 }
 
+# Courtesy tones are sorted: 01-77 tone sequences, single tones before two-tone
+# ones, each from the fewest notes to the most; 78-85 sound effects; 86-95 Morse
+# letters.  The shipped table replaces the old one, and every setting that names
+# a slot (CT* in config.ini; unlinkedct, linkunkeyct and remotect) follows its
+# tone, matched by contents, to the new number.  Slots with the operator's own
+# contents stay as they are.  Runs before the new config.ini is built from its
+# template, so only settings that still use the old numbers are moved.
+migrate_courtesy_tones() {
+    local f out
+    local -a files=(/etc/asterisk/rpt.conf "$CONFIG_FILE")
+    log_step "Sorting courtesy tones..."
+    for f in "$BACKUP_BASE"/*/rpt.conf; do
+        [[ "$(basename "$(dirname "$f")")" =~ ^[0-9]+$ ]] && files+=("$f" "$(dirname "$f")/config.ini")
+    done
+    if [[ "$DRY_RUN" == true ]]; then
+        log_info "[DRY RUN] Would sort the courtesy tones and move the settings that name them"
+        return 0
+    fi
+    if ! out=$(python3 -I - "$REPO_DIR/asterisk/rpt.conf.example" "${files[@]}" <<'PY' 2>&1
+import re, sys
+
+EMPTY = "rpt/empty"
+# Tones shipped until 2.0.13 whose sound was changed -> the first notes of what
+# replaced them: one raised an octave, clear of CTCSS, and six that faded by
+# beating two close tones: five without the swell before the fade, one a chime
+CHANGED = {"|t(261,0,100,2048)(392,0,100,2048)(329,0,100,2048)(523,0,100,2048)": "|t(523,0,100,2048)(784,",
+           "|t(1000,997,225,3072)": "|t(587,-586,", "|t(784,781,250,3072)": "|t(784,-783,",
+           "|t(880,877,250,3072)": "|t(880,-879,", "|t(660,657,275,3072)": "|t(660,-659,",
+           "|t(494,491,285,3072)": "|t(494,-493,", "|t(440,437,300,3072)": "|t(440,-439,"}
+SLOT = re.compile(r"^(ct(\d\d)\s*=\s*)([^;\s]*)(.*)$", re.S)
+
+def slots(lines):
+    """{slot: (line number, contents)} from [telemetry]"""
+    found, section = {}, ""
+    for i, line in enumerate(lines):
+        if line.startswith("["):
+            section = line.split("]")[0]
+        m = SLOT.match(line) if section == "[telemetry" else None
+        if m:
+            found[int(m[2])] = (i, m[3])
+    return found
+
+def read(path):
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        return f.readlines()
+
+def write(path, lines):
+    with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.writelines(lines)
+
+new = {s: v for s, (_, v) in slots(read(sys.argv[1])).items()}
+place = {v: s for s, v in new.items()}
+for old, start in CHANGED.items():
+    place.update({old: s for s, v in new.items() if v.startswith(start)})
+for rpt, config in zip(sys.argv[2::2], sys.argv[3::2]):
+    try:
+        lines = read(rpt)
+        settings = read(config)
+    except OSError as e:
+        print(f"{rpt}: courtesy tones left as they are ({e})")
+        continue
+    have = slots(lines)
+    now = {s: v for s, (_, v) in have.items()}
+    own = {s for s, v in now.items() if v not in place}
+    if all(now[s] == new.get(s) for s in now if s not in own):
+        continue    # already sorted
+    lost, moves = [], []
+
+    def follow(line, names):
+        m = re.match(rf"^({names})(\s*=\s*)ct(\d\d)\b", line)
+        if not m or int(m[3]) in own or int(m[3]) not in now:
+            return line
+        to = place[now[int(m[3])]]
+        if to in own or to not in now:
+            lost.append(f"{m[1]} (ct{m[3]})")
+            return line
+        if to != int(m[3]):
+            moves.append(f"{m[1]} {m[3]}->{to:02d}")
+        return f"{m[1]}{m[2]}ct{to:02d}" + line[m.end():]
+
+    lines = [follow(l, "unlinkedct|linkunkeyct|remotect") for l in lines]
+    settings = [follow(l, "CT[A-Z]+") for l in settings]
+    if lost:
+        print(f"{rpt}: courtesy tones left as they are: slots with your own contents take the new place of "
+              "the tones for " + ", ".join(lost))
+        continue
+    for s, (i, _) in have.items():
+        if s in new and s not in own:
+            lines[i] = SLOT.sub(lambda m: m[1] + new[s] + m[4], lines[i])
+    write(rpt, lines)
+    write(config, settings)
+    print(f"{rpt}: courtesy tones sorted; moved with them: " + (", ".join(moves) or "nothing"))
+    if own:
+        print(f"{rpt}: slots with your own contents kept: " + " ".join(f"{s:02d}" for s in sorted(own)))
+PY
+    ); then
+        log_warn "Courtesy tones not sorted: ${out//$'\n'/ }"
+        return 0
+    fi
+    while IFS= read -r f; do
+        [[ -n "$f" ]] && log_info "$f"
+    done <<<"$out"
+    if grep -q '^/etc/asterisk/rpt.conf: courtesy tones sorted' <<<"$out"; then
+        asterisk -rx "module reload app_rpt.so" &>/dev/null || true
+    fi
+    return 0
+}
+
 # Mailboxes, demonstration messages, version readback and autodial (*51-*57,
 # *60) and the remote base (*B): the mail purge cron job, their dialplan
 # contexts and rpt.conf functions, each added only when missing.
@@ -1423,6 +1531,12 @@ rollback_upgrade() {
         log_info "✓ Restored config.ini"
     fi
 
+    # Restore rpt.conf (config.ini names courtesy tones by their slot in it)
+    if [[ -f "$backup_dir/rpt.conf.bkp" ]]; then
+        cat "$backup_dir/rpt.conf.bkp" > /etc/asterisk/rpt.conf
+        log_info "✓ Restored rpt.conf"
+    fi
+
     # Restore bin scripts
     if [[ -d "$backup_dir/bin" ]]; then
         rm -rf "$INSTALL_BASE/bin/"*
@@ -1560,6 +1674,11 @@ main() {
         log_error "Sound layout migration failed — nothing else was changed"
         exit 3
     fi
+    echo ""
+
+    # Step 1.7: Sort the courtesy tones, and move the settings that name them
+    # while config.ini still has the old numbers throughout
+    migrate_courtesy_tones
     echo ""
 
     # Step 2: Migrate config
