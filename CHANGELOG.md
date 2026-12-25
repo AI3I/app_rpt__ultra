@@ -4,7 +4,7 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
-## [Unreleased]
+## [2.0.15] - 2026-12-25
 
 ### Added
 - **Kerchunking on the recordings page** — Four or more quick keyups in a row on a node's own receiver are marked on the recording where the fourth came, with how many there were, and "Kerchunking only" lists just those. It comes from the activity logs, so it covers past recordings and nodes where `kerchunkd` is off. A reminder played by `kerchunkd` is listed as "kerchunk reminder".
