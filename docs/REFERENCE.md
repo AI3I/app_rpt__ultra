@@ -284,11 +284,13 @@ This provides valuable data for analyzing transmission patterns and tuning detec
 
 **Note:** The daemon requires `asterisk.service` to be running and an `archivedir` in _rpt.conf_.
 ### datadumper.sh
-#### CRONTAB: midnight daily
-This purges old recordings after they have aged by the defined period in the script.
+#### CRONTAB: midnight daily; `datadumper.sh upload` every 10 minutes
+This purges old recordings after they have aged by the defined period in the script.\
+On a child node it also copies recordings and activity logs to the hub: new ones every 10 minutes, and the whole archive is checked against the hub's copy at midnight.  Uploads give way to traffic: one starts after 5 seconds without any, and stops within a second or two when the node receives or transmits or a linked node keys up.  It carries on where it left off once the node is quiet again.
 |Variables|Values|Description & Behaviors (config.ini)|
 |-|-|-|
 |RETENTION|_integer_|The number of days to keep recordings.<br />The default is _**60**_ days and recordings are stored in _/opt/asterisk_ with status logs.|
+|UPLOADRATE|_integer_|The most bandwidth an upload may use, in KB/s.<br />The default is _**64**_ (about half a megabit per second).|
 ### datekeeper.sh
 #### CRONTAB: midnight daily
 This generates a new date message at midnight daily for playback by invocation.\

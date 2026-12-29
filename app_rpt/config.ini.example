@@ -25,6 +25,9 @@ FETCHPOINT=localhost
 AUTOUPGRADE=0
 # Retention period for Asterisk recordings
 RETENTION=60
+# Child nodes: most bandwidth for uploading recordings to the hub, in KB/s (a
+# linked node's audio takes about 10).  Uploads also stop while there is traffic.
+UPLOADRATE=64
 # Network interface device names (for sayip.sh)
 landevice=eth0
 wlandevice=wlan0

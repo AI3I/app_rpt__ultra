@@ -4,6 +4,14 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Child recordings reach the hub every 10 minutes** — `datadumper.sh upload` (new cron job) sends what is new since the last upload, so the recordings page is no longer a day behind for child nodes. The midnight run still checks the whole archive against the hub's copy.
+- **Uploads give way to traffic** — An upload starts after 5 seconds without traffic, stops within a second or two when the node receives or transmits or a linked node keys up, and carries on from the same place once it is quiet. `UPLOADRATE` in `config.ini` limits its bandwidth (64 KB/s by default); the nightly upload had no limit.
+
+---
+
 ## [2.0.15] - 2026-12-25
 
 ### Added

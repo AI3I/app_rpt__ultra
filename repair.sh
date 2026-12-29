@@ -41,7 +41,7 @@ readonly LOG_FILE="/opt/app_rpt/log/app_rpt.log"
 
 # Expected file counts
 readonly EXPECTED_SCRIPTS=22  # Including common.sh
-readonly EXPECTED_CRON_JOBS=7
+readonly EXPECTED_CRON_JOBS=11
 
 # Colors for output
 readonly RED='\033[0;31m'
@@ -914,7 +914,10 @@ check_cron_jobs() {
 */15 * * * *   $INSTALL_BASE/bin/weatherkeeper.sh   >/dev/null 2>&1
 0 0 * * *      $INSTALL_BASE/bin/datekeeper.sh      >/dev/null 2>&1
 0 0 * * *      $INSTALL_BASE/bin/datadumper.sh      >/dev/null 2>&1
+3-59/10 * * * * $INSTALL_BASE/bin/datadumper.sh upload >/dev/null 2>&1
+* * * * *      $INSTALL_BASE/bin/recordkeeper.sh    >/dev/null 2>&1
 15 * * * *     $INSTALL_BASE/bin/mailkeeper.sh purge >/dev/null 2>&1
+@reboot        sleep 90 && $INSTALL_BASE/bin/statekeeper.sh reassert >/dev/null 2>&1
 CRON
 crontab -u asterisk /tmp/crontab.$$
 rm -f /tmp/crontab.$$"; then
@@ -938,6 +941,8 @@ rm -f /tmp/crontab.$$"; then
         "weatherkeeper.sh"
         "datekeeper.sh"
         "datadumper.sh"
+        "datadumper.sh upload"
+        "recordkeeper.sh"
         "mailkeeper.sh"
     )
 
@@ -952,7 +957,7 @@ rm -f /tmp/crontab.$$"; then
             fi
 
             # Verify script exists
-            if [[ ! -f "$INSTALL_BASE/bin/$job" ]]; then
+            if [[ ! -f "$INSTALL_BASE/bin/${job%% *}" ]]; then
                 log_warn "  Script file missing for cron job: $job"
             fi
         else

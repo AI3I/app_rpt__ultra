@@ -105,7 +105,7 @@ sudo ./repair.sh --report /tmp/health.txt  # Save report to file
 3. **Script Files** - All 22 scripts present, executable, correct ownership
 4. **Configuration** - `config.ini` validity, required variables set
 5. ***Asterisk* Config** - `rpt.conf` exists, *Asterisk* running, `app_rpt` loaded
-6. **Cron Jobs** - Expected 7 cron jobs configured for `asterisk` user
+6. **Cron Jobs** - Expected 11 cron jobs configured for `asterisk` user
 7. **Sound Files** - Voice files present, vocabulary files exist
 8. **Log File** - `/opt/app_rpt/log/app_rpt.log` exists and writable
 9. **Runtime Tests** - Scripts can execute, `common.sh` sources correctly

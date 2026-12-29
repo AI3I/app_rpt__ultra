@@ -717,13 +717,15 @@ migrate_archive_format() {
 
 # Recordings page (/opt/asterisk/index.html, served at /recordings/), the Apache
 # snippet that keeps the .txt activity logs from being served, and the
-# recordkeeper.sh cron job that builds the page's recordings.json.
+# cron jobs that build the page's recordings.json (recordkeeper.sh) and upload a
+# child's recordings to its hub (datadumper.sh upload).
 install_recordings_page() {
     local cron_line="* * * * *      $INSTALL_BASE/bin/recordkeeper.sh    >/dev/null 2>&1"
+    local upload_line="3-59/10 * * * * $INSTALL_BASE/bin/datadumper.sh upload >/dev/null 2>&1"
     local current
 
     if [[ "$DRY_RUN" == true ]]; then
-        log_info "[DRY RUN] Would install the recordings page, its Apache snippet and the recordkeeper.sh cron job"
+        log_info "[DRY RUN] Would install the recordings page, its Apache snippet and the recordkeeper.sh and datadumper.sh upload cron jobs"
         return 0
     fi
 
@@ -761,6 +763,15 @@ install_recordings_page() {
             log_info "Cron job added: recordkeeper.sh (every minute)"
         else
             log_warn "Could not add the recordkeeper.sh cron job; the recordings page won't list new recordings"
+        fi
+    fi
+
+    current=$(crontab -u asterisk -l 2>/dev/null || true)
+    if ! grep -qF "$INSTALL_BASE/bin/datadumper.sh upload" <<<"$current"; then
+        if printf '%s\n%s\n' "$current" "$upload_line" | crontab -u asterisk -; then
+            log_info "Cron job added: datadumper.sh upload (every 10 minutes, child nodes only)"
+        else
+            log_warn "Could not add the datadumper.sh upload cron job; recordings reach the hub nightly only"
         fi
     fi
     log_success "Recordings page ready"

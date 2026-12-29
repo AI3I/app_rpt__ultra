@@ -27,7 +27,7 @@
 # Nodes this hub keeps a config for (${BACKUPDIR}/<node>/rpt.conf) that have
 # archiving on are listed even before any of their recordings arrive.
 # Runs every minute from cron.  Only hubs hold an archive worth browsing
-# (children upload theirs nightly via datadumper.sh), so children exit here.
+# (children upload theirs every 10 minutes via datadumper.sh), so children exit here.
 # The daily .txt activity logs are never listed, but what they say happened during
 # a recording (who was received and for how long, courtesy tones, IDs, tail
 # messages, announcements, links) is listed with it.  Commands are listed
