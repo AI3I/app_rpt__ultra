@@ -4,7 +4,7 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
-## [Unreleased]
+## [2.0.16] - 2026-12-29
 
 ### Changed
 - **Child recordings reach the hub every 10 minutes** — `datadumper.sh upload` (new cron job) sends what is new since the last upload, so the recordings page is no longer a day behind for child nodes. The midnight run still checks the whole archive against the hub's copy.
