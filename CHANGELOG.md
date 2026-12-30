@@ -4,6 +4,20 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [2.0.19] - 2026-12-30
+
+### Added
+- **Account page (`/account/`, hubs)** — One sign-in for Allmon3, the signed-in side of the recordings page and the manuals. People ask for an account with their name, email address and phone number; an administrator approves or denies them and picks a level: User, Power User, Control Operator or Administrator. Existing Allmon3 users keep their passwords and become Power Users. `accountkeeper.sh` does the same as root; make the first administrator with `accountkeeper.sh level <callsign> administrator`.
+- **Authenticator setup on the web** — Control operators scan a QR code or copy the key from the account page, after entering a one-time setup code.
+- **Autodialer and mailbox editor** — For control operators, with checks for slots used twice. Each member gets a mailbox (01-98; 00 and 99 are reserved) when approved, and everyone signed in sees the mailbox directory. Only administrators can change the emergency numbers.
+- **Accounts reach the child nodes** — `configkeeper.sh` copies Allmon3 users, control operator logins and the lock, and the autodialer and mailbox lists once they were saved from the page. What a node had is kept as `*.before-hub`.
+- **Signed-in manual pages** — Files in `/var/lib/app_rpt__ultra/manual` are served as `/manual/user.html` and `/manual/control.html` to people with the right level.
+
+### Changed
+- **The recordings page uses the account sign-in** — `/etc/apache2/app_rpt_recordings.htpasswd` is no longer read. Control operators see the command log; only administrators see and set marks.
+
+---
+
 ## [2.0.18] - 2026-12-30
 
 ### Changed

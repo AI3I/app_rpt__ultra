@@ -169,6 +169,53 @@ pull_dir "${UTILDIR}" "${UTILDIR}"
 # Emergency numbers (*9) are the hub's
 pull_file "${BASEDIR}/lib/emergency_autodialers.txt" "${BASEDIR}/lib/emergency_autodialers.txt"
 
+# Accounts, once the hub has them (accountkeeper.sh): Allmon3's users, the
+# control operator logins, and the autodialer and mailbox lists.  What this
+# node had is kept once as *.before-hub.
+pull_accounts() {
+    local dir="$STAGE/accounts" name dest owner mode changed=0
+    sudo $ssh_cmd "$FETCHPOINT" "test -d '${BACKUPDIR}/accounts'" 2>/dev/null || return 0
+    sudo install -d -o root -g root -m 700 "$dir"
+    if ! sudo rsync -rc --delete -e "$ssh_cmd" "${FETCHPOINT}:${BACKUPDIR}/accounts/" "$dir/"; then
+        log_error "Failed to sync accounts from ${FETCHPOINT}"
+        failures=$((failures + 1))
+        return 0
+    fi
+    while read -r name dest owner mode; do
+        sudo test -f "$dir/$name" && sudo test -d "$(dirname "$dest")" || continue
+        # An empty or cut off login file must never lock everybody out
+        [[ "$name" != rpt_auth.conf ]] || sudo grep -qE '^[0-9]{4}[[:space:]]*=' "$dir/$name" || continue
+        [[ "$name" != allmon3-users ]] || sudo grep -q '^user|pass' "$dir/$name" || continue
+        ! sudo cmp -s "$dir/$name" "$dest" || continue
+        if sudo test -e "$dest" && ! sudo test -e "$dest.before-hub"; then
+            sudo cp -p "$dest" "$dest.before-hub"
+        fi
+        if ! sudo install -o "${owner%:*}" -g "${owner#*:}" -m "$mode" "$dir/$name" "$dest.new" || ! sudo mv -f "$dest.new" "$dest"; then
+            log_error "Failed to install $dest from ${FETCHPOINT}"
+            failures=$((failures + 1))
+            continue
+        fi
+        log "Applied updated $name from ${FETCHPOINT}"
+        case "$name" in
+            allmon3-users) sudo systemctl reload allmon3 || log_error "allmon3 reload failed" ;;
+            rpt_auth.conf) changed=1 ;;
+        esac
+    done <<END
+allmon3-users /etc/allmon3/users allmon3:allmon3 660
+rpt_auth.conf /etc/asterisk/rpt_auth.conf root:asterisk 640
+autodialers.txt ${BASEDIR}/lib/autodialers.txt asterisk:asterisk 644
+mailboxes.txt ${BASEDIR}/lib/mailboxes.txt asterisk:asterisk 644
+END
+    if sudo grep -qx 1 "$dir/locked" 2>/dev/null && [[ ! -e "${BASEDIR}/lib/auth_enabled_${MYNODE}" ]] &&
+        sudo grep -qE '^[0-9]{4}[[:space:]]*=' /etc/asterisk/rpt_auth.conf 2>/dev/null; then
+        sudo "$BINDIR/authkeeper.sh" enable >/dev/null || log_error "Could not lock the control operator commands"
+    elif [[ $changed -eq 1 ]]; then
+        sudo "$BINDIR/authkeeper.sh" reload || log_error "app_rpt reload failed; it still has the old control operator logins"
+    fi
+    return 0
+}
+pull_accounts
+
 # Update sound files
 # SNDNODES normally lives inside SNDRPT (rpt/nodenames), which the SNDRPT
 # mirror already covers; syncing it separately failed on hubs without one.

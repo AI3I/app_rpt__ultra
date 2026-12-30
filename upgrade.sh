@@ -784,30 +784,40 @@ install_recordings_page() {
     log_success "Recordings page ready"
 }
 
-# Hubs only: the signed-in side of the recordings page (markkeeper.sh).  Nobody
-# can sign in until a password is set with htpasswd.
-install_recordings_private() {
-    local conf=app_rpt__ultra-recordings-private
-    [[ -d /etc/apache2/conf-available && -f "$REPO_DIR/$conf.conf" ]] || return 0
+# Hubs only: the account page (accountkeeper.sh) and the signed-in side of the
+# recordings page (markkeeper.sh), which uses its sign-in.
+install_account_page() {
+    local name
+    local -a enabled=()
+    [[ -d /etc/apache2/conf-available && -f "$REPO_DIR/app_rpt__ultra-account.conf" ]] || return 0
     ! grep -q '^FETCHLOCAL=1' "$INSTALL_BASE/config.ini" 2>/dev/null || return 0
-    install -d -o www-data -g www-data -m 755 /var/lib/app_rpt__ultra
-    if [[ ! -e /etc/apache2/app_rpt_recordings.htpasswd ]]; then
-        install -o root -g www-data -m 640 /dev/null /etc/apache2/app_rpt_recordings.htpasswd
+    if ! python3 -c 'import argon2' 2>/dev/null; then
+        install_optional_package python3-argon2 python3-argon2 "nobody can sign in at /account/"
     fi
-    sed "s|/opt/app_rpt/|$INSTALL_BASE/|" "$REPO_DIR/$conf.conf" >"/etc/apache2/conf-available/$conf.conf"
+    install -d -o www-data -g www-data -m 755 /var/lib/app_rpt__ultra
+    install -D -o root -g root -m 644 "$REPO_DIR/app_rpt/www/account/index.html" "$INSTALL_BASE/www/account/index.html"
+    sed "s|/opt/app_rpt/|$INSTALL_BASE/|" "$REPO_DIR/app_rpt__ultra-account.service" >/etc/systemd/system/app_rpt__ultra-account.service
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable app_rpt__ultra-account >/dev/null 2>&1 || true
+    if ! systemctl restart app_rpt__ultra-account 2>/dev/null; then
+        log_warn "The account service didn't start; nobody can sign in at /account/ (journalctl -u app_rpt__ultra-account)"
+    fi
     # A module that runs scripts only works after a full restart, not a reload
     local how=reload
     apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
-    a2enmod -q cgid >/dev/null 2>&1 || true
-    a2enconf -q "$conf" >/dev/null 2>&1 || true
-    if apache2ctl configtest >/dev/null 2>&1; then
-        systemctl "$how" apache2 2>/dev/null || true
-        [[ -s /etc/apache2/app_rpt_recordings.htpasswd ]] ||
-            log_info "To sign in on the recordings page, set a password: sudo htpasswd -B /etc/apache2/app_rpt_recordings.htpasswd <name>"
-    else
-        a2disconf -q "$conf" >/dev/null 2>&1 || true
-        log_warn "Apache rejected $conf.conf; left disabled, so nobody can sign in on the recordings page"
-    fi
+    a2enmod -q cgid headers >/dev/null 2>&1 || true
+    for name in app_rpt__ultra-recordings-private app_rpt__ultra-account; do
+        sed "s|/opt/app_rpt/|$INSTALL_BASE/|g" "$REPO_DIR/$name.conf" >"/etc/apache2/conf-available/$name.conf"
+        a2enconf -q "$name" >/dev/null 2>&1 || true
+        if apache2ctl configtest >/dev/null 2>&1; then
+            enabled+=("$name")
+        else
+            a2disconf -q "$name" >/dev/null 2>&1 || true
+            log_warn "Apache rejected $name.conf; left disabled"
+        fi
+    done
+    [[ ${#enabled[@]} -eq 0 ]] || systemctl "$how" apache2 2>/dev/null || true
+    log_info "Account page: https://<this hub>/account/.  To make yourself an administrator: sudo $INSTALL_BASE/bin/accountkeeper.sh level <callsign> administrator"
 }
 
 # Append a block of extensions_custom.conf.example (from the line matching
@@ -1545,7 +1555,7 @@ validate_installation() {
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
         "saymsg.sh" "autodialer.sh" "sigreport.sh"
     )
 
@@ -1880,7 +1890,7 @@ main() {
     # Step 4.2: Recording format, recordings page and its cron job
     migrate_archive_format
     install_recordings_page
-    [[ "$DRY_RUN" == true ]] || install_recordings_private
+    [[ "$DRY_RUN" == true ]] || install_account_page
     install_new_features
     # Reloads above put app_rpt's control state back to 0; restore the mode's
     if [[ "$DRY_RUN" == false ]] && asterisk -rx "core show version" &>/dev/null; then

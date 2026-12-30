@@ -398,6 +398,10 @@ Adds the commands this node was given to `/opt/asterisk/<node>/YYYYMMDD-commands
 
 The signed-in side of the recordings page on hubs, run by Apache at `/recordings-private` (HTTPS only). See [Keeping recordings](OPERATIONS.md#keeping-recordings).
 
+### accountkeeper.sh
+
+The accounts behind the hub's `/account/` page, as a service (`app_rpt__ultra-account`), and a command for root. Accounts are in `/var/lib/app_rpt__ultra-accounts`, readable only by root. See [Accounts](OPERATIONS.md#accounts).
+
 ### authkeeper.sh
 #### `*CC`; the rest from a root shell only
 Puts control operator commands behind app_rpt's [TOTP authentication](https://allstarlink.github.io/adv-topics/totp-auth/). Off until enabled, on each node separately.

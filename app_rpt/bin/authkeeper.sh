@@ -40,7 +40,11 @@
 #      authkeeper.sh adduser <4-digit ID> [callsign]
 #                                           Add a user; shows the secret and QR code once.
 #                                           The callsign is for the command log (auditkeeper.sh)
+#      authkeeper.sh setuser <4-digit ID> <callsign>
+#                                           The same with the secret from standard input,
+#                                           replacing the user's old one (accountkeeper.sh)
 #      authkeeper.sh deluser <4-digit ID>
+#      authkeeper.sh reload                 Reload app_rpt after the users file was replaced
 #      authkeeper.sh enable | disable       Lock or unlock the commands
 #      authkeeper.sh apply                  Rewrite rpt.conf for the current setting,
 #                                           without a reload (configkeeper.sh, after
@@ -198,6 +202,29 @@ apply_locked() {
 }
 
 case "${1:-}" in
+reload)
+    need_root reload
+    if [[ -e "$FLAG" ]]; then reload_app_rpt; fi
+    ;;
+setuser)
+    need_root setuser
+    id="${2:-}" name="${3:-}"
+    [[ "$id" =~ ^[0-9]{4}$ && "$name" =~ ^[A-Za-z0-9/-]+$ ]] || die "Usage: authkeeper.sh setuser <ID> <callsign> (secret on standard input)"
+    read -r secret
+    [[ "$secret" =~ ^[A-Z2-7]{16,64}$ ]] || die "That isn't a usable secret"
+    [[ -f "$USERS" ]] || printf '[users]\n' | install -m 640 /dev/stdin "$USERS"
+    chown root:asterisk "$USERS"
+    chmod 640 "$USERS"
+    grep -q '^\[users\]' "$USERS" || printf '\n[users]\n' >>"$USERS"
+    # Not with -v: other users can see a command's arguments
+    SECRET="$secret" awk -v id="$id" -v name="${name^^}" '
+        /^\[/ { on = /^\[users\]/ }
+        on && $0 ~ "^" id "[ \t]*=" { next }
+        { print }
+        /^\[users\]/ && !done { print id " = " ENVIRON["SECRET"] ", functions-control ; " name; done = 1 }' "$USERS" | rewrite "$USERS"
+    if [[ -e "$FLAG" ]]; then reload_app_rpt; fi
+    log "Control operator $id set up"
+    ;;
 adduser)
     need_root adduser
     id="${2:-}"

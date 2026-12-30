@@ -806,30 +806,40 @@ install_recordings_page() {
     fi
 }
 
-# Hubs only: the signed-in side of the recordings page (markkeeper.sh).  Nobody
-# can sign in until a password is set with htpasswd.
-install_recordings_private() {
-    local conf=app_rpt__ultra-recordings-private
-    [[ -d /etc/apache2/conf-available && -f "$SCRIPT_DIR/$conf.conf" ]] || return 0
+# Hubs only: the account page (accountkeeper.sh) and the signed-in side of the
+# recordings page (markkeeper.sh), which uses its sign-in.
+install_account_page() {
+    local name
+    local -a enabled=()
+    [[ -d /etc/apache2/conf-available && -f "$SCRIPT_DIR/app_rpt__ultra-account.conf" ]] || return 0
     ! grep -q '^FETCHLOCAL=1' "$DEST_DIR/config.ini" 2>/dev/null || return 0
-    install -d -o www-data -g www-data -m 755 /var/lib/app_rpt__ultra
-    if [[ ! -e /etc/apache2/app_rpt_recordings.htpasswd ]]; then
-        install -o root -g www-data -m 640 /dev/null /etc/apache2/app_rpt_recordings.htpasswd
+    if ! python3 -c 'import argon2' 2>/dev/null; then
+        apt-get install -y -q python3-argon2 >/dev/null 2>&1 || true
     fi
-    sed "s|/opt/app_rpt/|$DEST_DIR/|" "$SCRIPT_DIR/$conf.conf" >"/etc/apache2/conf-available/$conf.conf"
+    install -d -o www-data -g www-data -m 755 /var/lib/app_rpt__ultra
+    install -D -o root -g root -m 644 "$SCRIPT_DIR/app_rpt/www/account/index.html" "$DEST_DIR/www/account/index.html"
+    sed "s|/opt/app_rpt/|$DEST_DIR/|" "$SCRIPT_DIR/app_rpt__ultra-account.service" >/etc/systemd/system/app_rpt__ultra-account.service
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable app_rpt__ultra-account >/dev/null 2>&1 || true
+    if ! systemctl restart app_rpt__ultra-account 2>/dev/null; then
+        print_warning "The account service didn't start; nobody can sign in at /account/ (journalctl -u app_rpt__ultra-account)"
+    fi
     # A module that runs scripts only works after a full restart, not a reload
     local how=reload
     apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
-    a2enmod -q cgid >/dev/null 2>&1 || true
-    a2enconf -q "$conf" >/dev/null 2>&1 || true
-    if apache2ctl configtest >/dev/null 2>&1; then
-        systemctl "$how" apache2 2>/dev/null || true
-        [[ -s /etc/apache2/app_rpt_recordings.htpasswd ]] ||
-            print_info "To sign in on the recordings page, set a password: sudo htpasswd -B /etc/apache2/app_rpt_recordings.htpasswd <name>"
-    else
-        a2disconf -q "$conf" >/dev/null 2>&1 || true
-        print_warning "Apache rejected $conf.conf; left disabled, so nobody can sign in on the recordings page"
-    fi
+    a2enmod -q cgid headers >/dev/null 2>&1 || true
+    for name in app_rpt__ultra-recordings-private app_rpt__ultra-account; do
+        sed "s|/opt/app_rpt/|$DEST_DIR/|g" "$SCRIPT_DIR/$name.conf" >"/etc/apache2/conf-available/$name.conf"
+        a2enconf -q "$name" >/dev/null 2>&1 || true
+        if apache2ctl configtest >/dev/null 2>&1; then
+            enabled+=("$name")
+        else
+            a2disconf -q "$name" >/dev/null 2>&1 || true
+            print_warning "Apache rejected $name.conf; left disabled"
+        fi
+    done
+    [[ ${#enabled[@]} -eq 0 ]] || systemctl "$how" apache2 2>/dev/null || true
+    print_info "Account page: https://<this hub>/account/.  To make yourself an administrator: sudo $DEST_DIR/bin/accountkeeper.sh level <callsign> administrator"
 }
 
 install_crontab() {
@@ -1061,7 +1071,7 @@ main() {
     generate_voice_id
     install_crontab
     install_recordings_page
-    install_recordings_private
+    install_account_page
     record_version
     stage_release
     set_permissions

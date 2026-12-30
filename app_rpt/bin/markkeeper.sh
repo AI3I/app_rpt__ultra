@@ -19,11 +19,11 @@
 #
 
 # The signed-in side of the recordings page, run by Apache as a CGI script at
-# /recordings-private on hubs (app_rpt__ultra-recordings-private.conf, which asks for the
-# password).  Nothing here shows on the public page:
+# /recordings-private on hubs (app_rpt__ultra-recordings-private.conf).  People sign in on
+# the account page; accountkeeper.sh says who they are.  Control operators get the command
+# log and only administrators the marks.  Nothing here shows on the public page:
 #   GET            the marks, the command log, and the recordings kept past RETENTION
 #                  (the last two from lib/recordings_private.json, recordkeeper.sh)
-#   GET ?signin    tells the page in this browser to ask for the above
 #   POST           {"node": "...", "file": "...", "keep": true|false}: mark a recording
 #                  to keep, or take the mark off
 # datadumper.sh leaves marked recordings alone.  Marks are in $MARKS, which only
@@ -34,7 +34,7 @@ MARKS=/var/lib/app_rpt__ultra/marked.json
 # -c rather than a here-document: stdin is the request
 exec python3 -I -c "$(
     cat <<'PY'
-import fcntl, json, os, re, sys
+import fcntl, json, os, re, socket, sys
 
 marksfile, private, root = sys.argv[1:4]
 
@@ -51,15 +51,37 @@ def marks():
     # Missing is fine, unreadable isn't: saving over it would lose the marks
     return load(marksfile) if os.path.exists(marksfile) else {}
 
-if not os.environ.get("REMOTE_USER"):
-    reply('{"error":"not signed in"}', "403 Forbidden")
+# All of it, or Apache cuts a refusal short (LimitRequestBody keeps it small)
+request = sys.stdin.read() if os.environ.get("REQUEST_METHOD") == "POST" else ""
+
+def rank():
+    """0 user, 1 power, 2 operator, 3 administrator; -1 when not signed in"""
+    m = re.search(r"(?:^|;\s*)ultra_account=([\w-]{20,80})", os.environ.get("HTTP_COOKIE", ""))
+    if not m:
+        return -1
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect("/run/app_rpt__ultra/account.sock")
+        s.sendall(json.dumps({"whoami": m[1]}).encode() + b"\n")
+        return json.loads(s.makefile().readline())["body"].get("rank", -1)
+
+try:
+    level = rank()
+except (OSError, ValueError):
+    reply('{"error":"the account service is not running"}', "503 Service Unavailable")
+if level < 0:
+    reply('{"error":"not signed in"}', "401 Unauthorized")
+if level < 2:
+    reply('{"error":"control operators only"}', "403 Forbidden")
 
 if os.environ.get("REQUEST_METHOD") == "POST":
+    if level < 3:
+        reply('{"error":"administrators only"}', "403 Forbidden")
     # Other sites' pages can't set this header, so they can't make marks
     if os.environ.get("HTTP_X_RECORDINGS") != "1":
         reply('{"error":"not from the recordings page"}', "403 Forbidden")
     try:
-        ask = json.loads(sys.stdin.read(min(int(os.environ.get("CONTENT_LENGTH") or 0), 1000)))
+        ask = json.loads(request[:1000])
         node, name, keep = ask["node"], ask["file"], ask["keep"]
         ok = re.fullmatch(r"\d{3,7}", node, re.A) and re.fullmatch(r"\d{14}\w*\.wav", name, re.I | re.A)
     except (ValueError, KeyError, TypeError):
@@ -79,16 +101,16 @@ if os.environ.get("REQUEST_METHOD") == "POST":
         os.replace(marksfile + ".tmp", marksfile)
     reply("{}")
 
-if os.environ.get("QUERY_STRING") == "signin":
-    reply('<!doctype html><title>Recordings</title><script>'
-          'localStorage.setItem("rec.signed", "1"); location.replace("/recordings/" + location.hash)</script>',
-          kind="text/html")
-
 try:
     body = load(private)
 except (OSError, ValueError):
     body = {}       # until recordkeeper.sh has run
-body["marked"] = marks()
+if level == 3:
+    body["marked"] = marks()
+    body["mark"] = True
+else:
+    # Recordings kept past the usual time are there because somebody marked them
+    body.pop("kept", None)
 reply(json.dumps(body, separators=(",", ":")))
 PY
 )" "$MARKS" "%%BASEDIR%%/lib/recordings_private.json" /opt/asterisk

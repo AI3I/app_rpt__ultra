@@ -40,13 +40,29 @@ With `first_keyup_min_time` (milliseconds) and `first_keyup_inactivity_time` (se
 
 Recordings are deleted after `RETENTION` days. To keep one, sign in on the hub's recordings page and click its star; click again to let it go. Nothing is heard on the air, and other visitors can't see what is marked. A recording kept past `RETENTION` leaves the public list, though anyone who already has its address can still open it.
 
-Signing in needs a password, set on the hub:
+Use **Sign in** at the bottom of the page. Only administrators see and set stars. The **Commands** view, for control operators and administrators, lists the commands each node was given. See [Accounts](#accounts).
+
+### Accounts
+
+The hub's account page, `https://<hub>/account/`, is one sign-in for Allmon3, recordings and the manual pages. People ask for an account there, and an administrator approves or denies them and picks a level:
+
+|Level|Can|
+|-|-|
+|User (guest user)|Sign in, read the repeater manual, see the mailbox directory|
+|Power User (club member)|Also send commands from Allmon3, except the locked ones, and have a mailbox|
+|Control Operator|Also set up an authenticator for `*CA`, see the command log, edit autodialers and mailboxes|
+|Administrator|Also manage accounts and the emergency numbers, and mark recordings to keep|
+
+After installing, make yourself an administrator, on the hub:
 
 ```bash
-sudo htpasswd -B /etc/apache2/app_rpt_recordings.htpasswd <name>
+sudo /opt/app_rpt/bin/accountkeeper.sh level <callsign> administrator    # if you already use Allmon3
+sudo /opt/app_rpt/bin/accountkeeper.sh add <callsign> administrator      # if you don't: prints a code to set a password
 ```
 
-Then use **Sign in** at the bottom of the page. The **Commands** view, also only for signed-in visitors, lists the commands each node was given.
+Managing accounts and lists asks for your authenticator's code. The command prints a setup code for it if you have none. `accountkeeper.sh mail` sets up outgoing email, for approvals and password resets; without it, administrators pass on codes themselves.
+
+Don't use `allmon3-passwd` on the hub or its nodes for people with an account: the hub writes Allmon3's users. People in Allmon3's file without an account are left alone on the hub, and copied to its nodes with the rest. While a control operator is logged in to a node with `*CA`, that node accepts the locked commands from anyone who can send it commands, including Power Users in Allmon3.
 
 ### Control Operator Login
 ```

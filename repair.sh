@@ -540,7 +540,7 @@ check_script_files() {
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
         "saymsg.sh" "autodialer.sh" "sigreport.sh"
     )
 

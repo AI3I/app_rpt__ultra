@@ -139,7 +139,14 @@ remove_system_files() {
     systemctl daemon-reload &>/dev/null || true
     rm -f /etc/logrotate.d/app_rpt__ultra /etc/sudoers.d/app_rpt_ultra
 
-    # The marks in /var/lib/app_rpt__ultra and the passwords are left
+    # The marks in /var/lib/app_rpt__ultra and the accounts in
+    # /var/lib/app_rpt__ultra-accounts are left
+    systemctl disable --now app_rpt__ultra-account &>/dev/null || true
+    rm -f /etc/systemd/system/app_rpt__ultra-account.service
+    if [[ -e /etc/apache2/conf-available/app_rpt__ultra-account.conf ]]; then
+        a2disconf -q app_rpt__ultra-account &>/dev/null || true
+        rm -f /etc/apache2/conf-available/app_rpt__ultra-account.conf
+    fi
     if [[ -e /etc/apache2/conf-available/app_rpt__ultra-recordings-private.conf ]]; then
         a2disconf -q app_rpt__ultra-recordings-private &>/dev/null || true
         rm -f /etc/apache2/conf-available/app_rpt__ultra-recordings-private.conf

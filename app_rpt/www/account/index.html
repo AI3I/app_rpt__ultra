@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repeater Account</title>
+<!--
+  Copyright (C) 2020-2027 John D. Lewis (AI3I); GNU GPL version 3 or later.
+
+  app_rpt__ultra account page, served at /account/ on hubs.  Everything goes
+  through /account-api (accountkeeper.sh).  Signing in here also signs in to
+  Allmon3, by sending it the same callsign and password.
+-->
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--fg:#1c2127;--muted:#5c6570;--line:#dfe3e8;--accent:#1a5fd0;--on:#fff;--tint:#eef3fd;--warn:#fff4e0;--warnline:#d98200;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1115;--card:#161a20;--fg:#e5e8eb;--muted:#98a1ab;--line:#2a313a;--accent:#7aabff;--on:#0e1115;--tint:#1a2333;--warn:#2b2213;--warnline:#e0a040;--bad:#ff8a80}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0 auto;max-width:820px;padding:0 16px 60px;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;justify-content:space-between;padding:24px 0 14px;border-bottom:1px solid var(--line);margin-bottom:20px}
+h1{font-size:24px;margin:0}h2{font-size:18px;margin:0 0 10px}p{margin:0 0 12px;max-width:65ch}a{color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin:0 0 16px}
+.narrow{max-width:440px;margin-left:auto;margin-right:auto}
+label{display:block;font-weight:600;font-size:14px;margin:0 0 12px}label small{font-weight:400;color:var(--muted)}
+input,select,textarea{display:block;width:100%;margin-top:4px;padding:9px 11px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:7px}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input.up{text-transform:uppercase}input.code{letter-spacing:.12em;max-width:190px}label.box{display:flex;gap:8px;align-items:center;font-weight:400}label.box input{width:auto;margin:0}
+button,.go{display:inline-block;font:600 15px system-ui,sans-serif;padding:9px 16px;border-radius:7px;border:1px solid var(--accent);background:var(--accent);color:var(--on);cursor:pointer;text-decoration:none}
+button.alt,.go.alt{background:none;color:var(--accent)}button.bad{background:none;border-color:var(--bad);color:var(--bad)}button.link{border:0;background:none;color:var(--accent);padding:4px 0;font-weight:400;text-decoration:underline}button:disabled{opacity:.5}
+.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}.muted{color:var(--muted);font-size:14.5px}
+.note{background:var(--warn);border:1px solid var(--warnline);border-radius:8px;padding:10px 14px;margin:0 0 14px;max-width:none}
+#msg{position:sticky;top:8px;z-index:2;background:var(--card);border:1px solid var(--accent);border-radius:8px;padding:10px 14px;margin:0 0 14px}#msg.bad{border-color:var(--bad);color:var(--bad)}
+.big{font:650 20px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em;overflow-wrap:anywhere;user-select:all}
+.qr{background:#fff;padding:6px;border-radius:8px;width:230px;max-width:100%;display:block}
+.pair{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-bottom:14px}.pair>div{flex:1 1 260px}
+.person{border-top:1px solid var(--line);padding:12px 0}.person:first-child{border-top:0;padding-top:0}.person .who{flex:1 1 240px;overflow-wrap:anywhere}.person select{width:auto;margin:0}
+.person details{margin-top:6px}summary{cursor:pointer;color:var(--accent);font-size:14.5px}
+.slot{display:grid;grid-template-columns:72px 1fr 1.3fr auto;gap:6px 8px;align-items:center;padding:5px 0}.slot input{margin:0;min-width:0}.slot .why{grid-column:1/-1;font-size:14px;color:var(--muted)}.slot .why.bad{color:var(--bad)}
+#Lmailboxes .slot{grid-template-columns:72px 1fr auto}@media (max-width:520px){.slot{grid-template-columns:60px 1fr auto}.slot input:nth-of-type(3){grid-column:1/-1;grid-row:2}#Lmailboxes .slot{grid-template-columns:60px 1fr auto}}
+.t{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 10px 8px 0;border-top:1px solid var(--line)}th{border:0;color:var(--muted);font-size:13px}
+.log{font-size:14px;margin:0;padding:0;list-style:none}.log li{padding:5px 0;border-top:1px solid var(--line)}
+@media (min-width:960px){body{max-width:1240px;padding:0 28px 60px}#app:has(.card~.card){columns:2;column-gap:18px}.card{break-inside:avoid}#app>.row,.card.wide{column-span:all}#app:not(:has(.card~.card))>*{max-width:820px;margin-left:auto;margin-right:auto}#app:not(:has(.card~.card))>.narrow{max-width:440px}}
+dl{margin:0;font-size:14.5px}dt{font-weight:600}dd{margin:0 0 8px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><h1>Repeater Account</h1><div class="row" id="who" hidden><span id="whoname"></span><button class="link" id="out">Sign out</button></div></header>
+<div id="msg" role="status" hidden></div>
+<main id="app"></main>
+<script>
+"use strict";
+const LEVELS = { user: ["User", "Guest user", "Signs in. Can't send commands."],
+  power: ["Power User", "Club member", "Sends commands from Allmon3, such as linking. Locked control codes are refused."],
+  operator: ["Control Operator", "", "Also uses the locked control codes, with an authenticator app, sees the command log, and edits autodialers and mailboxes."],
+  administrator: ["Administrator", "", "Also manages accounts and emergency numbers, and marks recordings to keep."] };
+const $ = id => document.getElementById(id), app = $("app");
+let me = null;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const name = l => LEVELS[l] && !LEVELS[l][1] ? LEVELS[l][0] : LEVELS[l] ? `${LEVELS[l][0]} (${LEVELS[l][1].toLowerCase()})` : l;
+const when = t => t ? new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never";
+const field = (id, label, more = "", hint = "") => `<label>${label}${hint ? ` <small>${hint}</small>` : ""}<input id="${id}" name="${id}" ${more}></label>`;
+const CALL = 'class="up" autocomplete="username" autocapitalize="characters" spellcheck="false" maxlength="8" required';
+const PHONE = 'type="tel" autocomplete="tel" maxlength="30"';
+const NEWPW = 'type="password" autocomplete="new-password" minlength="10" maxlength="200" required';
+const CODE = 'class="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required';
+
+function say(text, bad) { const m = $("msg"); m.textContent = text || ""; m.hidden = !text; m.className = bad ? "bad" : ""; if (text) m.scrollIntoView({ block: "nearest" }); }
+
+async function api(what, more = {}) {
+  let r, a;
+  try {
+    r = await fetch("/account-api", { method: "POST", headers: { "X-Account": "1", "Content-Type": "application/json" }, body: JSON.stringify({ do: what, ...more }) });
+    a = await r.json();
+  } catch { throw new Error("The server didn't answer. Try again in a minute."); }
+  if (!r.ok) { const e = new Error(a.error || "Something went wrong."); e.status = r.status; e.verify = a.verify; throw e; }
+  return a;
+}
+// Allmon3 has its own session; not being let in there is normal for a guest
+async function allmon(call, password) {
+  try {
+    const f = new FormData(); f.append("user", call); f.append("pass", password);
+    await fetch("/allmon3/master/login", { method: "POST", body: f });
+  } catch { }
+}
+async function allmonOut() { try { await fetch("/allmon3/master/auth/logout"); } catch { } }
+
+// Draw a view; its forms and buttons call the functions given by name
+function show(html, acts) {
+  app.innerHTML = html;
+  $("who").hidden = !me;
+  if (me) $("whoname").textContent = `${me.call} · ${name(me.level)}`;
+  const run = (el, f) => async ev => {
+    ev.preventDefault();
+    const b = el.tagName === "FORM" ? el.querySelector("button:not([type=button])") : el;
+    b.disabled = true; say("");
+    try { await f(el.tagName === "FORM" ? Object.fromEntries(new FormData(el)) : el.dataset, el); }
+    catch (e) { if (e.status === 401) { me = null; signin(); say("You were signed out. Sign in again.", true); } else if (e.verify) { me.verified = false; verify(home); say(e.message, true); } else say(e.message, true); }
+    b.disabled = false;
+  };
+  for (const el of app.querySelectorAll("[data-act]")) el.addEventListener(el.tagName === "FORM" ? "submit" : "click", run(el, acts[el.dataset.act]));
+}
+
+function signin() {
+  show(`<form class="card narrow" data-act="go"><h2>Sign in</h2>
+    ${field("call", "Callsign", CALL)}${field("password", "Password", 'type="password" autocomplete="current-password" required')}
+    <div class="row"><button>Sign in</button></div>
+    <p class="muted" style="margin-top:12px">One sign-in for this page, Allmon3, recordings and the manual.</p>
+    <div class="row"><button type="button" class="link" data-act="register">Ask for an account</button><button type="button" class="link" data-act="forgot">Forgot password</button></div></form>`,
+    { go: async f => { me = await api("login", f); await allmon(me.call, f.password); localStorage.setItem("rec.signed", me.rank >= 2 ? "1" : "0"); next(); }, register, forgot });
+}
+function next() {
+  const to = { recordings: "/recordings/", allmon3: "/allmon3/", user: "/manual/user.html", control: "/manual/control.html" }[new URLSearchParams(location.search).get("next")];
+  if (to && (to !== "/recordings/" || me.rank >= 2)) location.replace(to); else home();
+}
+function register() {
+  show(`<form class="card narrow" data-act="go"><h2>Ask for an account</h2>
+    <p class="muted">An administrator looks at every request. You can sign in once it is approved.</p>
+    ${field("call", "Callsign", CALL)}${field("name", "Name", 'autocomplete="name" maxlength="60" required')}${field("email", "Email", 'type="email" autocomplete="email" maxlength="120" required')}${field("phone", "Phone", PHONE + " required", "With area code")}
+    ${field("password", "Choose a password", NEWPW, "At least 10 characters")}
+    <label>What would you like to use it for? <small>Optional</small><textarea name="why" rows="2" maxlength="300"></textarea></label>
+    <div class="row"><button>Send request</button><button type="button" class="alt" data-act="back">Cancel</button></div></form>`,
+    { go: async f => { const a = await api("register", f); signin(); say("Your request was sent." + (a.mail ? " You'll get an email when it is approved." : " Ask an administrator, or try signing in later.")); }, back: signin });
+}
+function forgot() {
+  show(`<form class="card narrow" data-act="send"><h2>Forgot password</h2>${field("call", "Callsign", CALL)}
+    <div class="row"><button>Get a code</button><button type="button" class="alt" data-act="have">I have a code</button><button type="button" class="link" data-act="back">Cancel</button></div></form>`,
+    { send: async f => { const a = await api("forgot", f); reset(f.call); say(a.mail ? "If that account has an email address, a code is on its way." : "This system can't send email. Ask an administrator for a code."); }, have: () => reset(), back: signin });
+}
+function reset(call = "") {
+  show(`<form class="card narrow" data-act="go"><h2>Set a new password</h2>${field("call", "Callsign", CALL + ` value="${esc(call)}"`)}
+    ${field("code", "Code", 'class="up" autocomplete="off" spellcheck="false" required', "Like ABCDE-23456")}${field("password", "New password", NEWPW, "At least 10 characters")}
+    <div class="row"><button>Set password</button><button type="button" class="link" data-act="back">Cancel</button></div></form>`,
+    { go: async f => { await api("reset", f); signin(); say("Your password is set. Sign in with it."); }, back: signin });
+}
+
+function home() {
+  const r = me.rank;
+  const radio = r < 2 ? "" : `<section class="card"><h2>Radio login</h2>${me.radio_error ? `<p class="note">The last change didn't work: ${esc(me.radio_error)}</p>` : ""}${me.radio
+    ? `<p>Your ID is <b>${esc(me.radio)}</b>. On the radio, press <b>*CA${esc(me.radio)}</b> and the 6-digit code from your authenticator, then listen for the tones. <b>*CD</b> logs out.</p>
+      ${me.locked ? "" : '<p class="note">The control codes are not locked on this node, so no login is needed yet.</p>'}
+      <details><summary>Move to a new phone or authenticator</summary><form data-act="enroll" style="margin-top:12px">${field("code", "Current 6-digit code", CODE.replace('maxlength="7"', 'maxlength="11"').replace('inputmode="numeric" ', ""), "Or a setup code from an administrator")}<button>Make a new key</button></form></details>`
+    : `<p>Set up an authenticator app to use the locked control codes on the radio${r === 3 ? " and to manage accounts" : ""}.</p>
+      <form data-act="enroll">${field("code", "Setup code", 'class="up" autocomplete="off" spellcheck="false" required', "From an administrator")}<button>Set up</button></form>`}</section>`;
+  show(`<section class="card wide"><h2>${me.name ? `Hello, ${esc(me.name)}` : "Hello"}</h2><p class="muted">${esc(LEVELS[me.level][2])}</p>
+    <div class="row"><a class="go" href="/allmon3/">Allmon3</a><a class="go alt" href="/recordings/">Recordings</a><a class="go alt" href="/manual/user.html">Repeater manual</a>${r >= 2 ? '<a class="go alt" href="/manual/control.html">Control operator manual</a>' : ""}
+    <button class="alt" data-act="boxes">Mailbox directory</button>
+    ${r >= 2 ? '<button class="alt" data-act="lists">Autodialers and mailboxes</button>' : ""}
+    ${r === 3 ? `<button class="alt" data-act="admin">Manage accounts${me.waiting ? ` (${me.waiting} waiting)` : ""}</button>` : ""}</div>
+    ${me.box ? `<p class="muted" style="margin:12px 0 0">Your mailbox is <b>${esc(me.box)}</b>. On the radio, <b>*52${esc(me.box)}</b> reads your mail and <b>*53${esc(me.box)}</b> clears it.</p>` : ""}</section>
+    ${radio}
+    <section class="card"><h2>Password</h2><form data-act="password"><input hidden autocomplete="username" value="${esc(me.call)}">${field("old", "Current password", 'type="password" autocomplete="current-password" required')}${field("password", "New password", NEWPW, "At least 10 characters")}<button>Change password</button></form></section>
+    <section class="card"><h2>Your details</h2>${r < 2 && !(me.name && me.email && me.phone) ? '<p class="note">Please fill in what is missing.</p>' : ""}<form data-act="details">${field("name", "Name", `autocomplete="name" maxlength="60" value="${esc(me.name)}" ${r < 2 ? "required" : ""}`)}${field("email", "Email", `type="email" autocomplete="email" maxlength="120" value="${esc(me.email)}" ${r < 2 ? "required" : ""}`, "For password resets")}${field("phone", "Phone", `${PHONE} value="${esc(me.phone)}" ${r < 2 ? "required" : ""}`)}${field("old", "Current password", 'type="password" autocomplete="current-password" required')}<button>Save</button></form></section>`,
+    { admin, boxes, lists: () => lists(), enroll: async f => enroll(await api("enroll", f)),
+      password: async f => { await api("password", f); await allmon(me.call, f.password); home(); say("Your password is changed, here and in Allmon3."); },
+      details: async f => { me = await api("details", f); home(); say("Saved."); } });
+}
+
+function enroll(k) {
+  const key = k.secret.replace(/(.{4})(?=.)/g, "$1 ");
+  show(`<section class="card"><h2>Set up your authenticator</h2><p class="note">This key is shown only once. Anyone who has it can log in as you, so keep it private.</p>
+    <div class="pair">${k.qr ? `<div><p><b>Scan this</b> with your authenticator app:</p><img class="qr" alt="QR code for the authenticator key" src="data:image/svg+xml;base64,${k.qr}"></div>` : ""}
+    <div><p><b>Or enter the key yourself</b>, in an app or a password vault:</p><p class="big">${esc(key)}</p>
+    <div class="row"><button type="button" class="alt" data-act="copy">Copy key</button><a class="go alt" href="${esc(k.uri)}">Open in an app</a></div>
+    <p class="muted" style="margin-top:12px">Type: time-based (TOTP). 6 digits, every 30 seconds, SHA-1.</p></div></div>
+    <form data-act="done">${field("id", "Your 4-digit radio ID", `class="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required value="${esc(k.id)}" ${k.fixed ? "readonly" : ""}`, k.fixed ? "Stays the same" : "Keep this one or choose your own")}
+    ${field("code", "6-digit code the app shows now", CODE)}<div class="row"><button>Finish</button><button type="button" class="link" data-act="back">Cancel</button></div></form></section>`,
+    { copy: async () => { await navigator.clipboard.writeText(k.secret); say("Key copied. Clear your clipboard when you're done."); },
+      done: async f => { const a = await api("enrolled", f); me = await api("me"); me.radio = a.id; home(); say(`Done. Your ID is ${a.id}. The hub accepts it once nobody is talking, and its other nodes within about an hour.`); }, back: home });
+}
+
+async function boxes() {
+  const d = (await api("boxes")).boxes, mine = me.box;
+  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>
+    <section class="card"><h2>Mailbox directory</h2><p>To leave a message on the radio, press <b>*51</b>, their box, ${mine ? `your box (<b>${esc(mine)}</b>)` : "your box"} and a message number, such as 0 for "Please call me". The <a href="/manual/user.html#mail">manual</a> has the list.</p>
+    ${mine ? "" : '<p class="note">You don\'t have a mailbox. Ask a control operator for one.</p>'}
+    ${d.length ? `<label>Find <small>Callsign, name or box</small><input id="find" autocomplete="off"></label><div class="t"><table><thead><tr><th>Box</th><th>Callsign</th><th>Name</th>${mine ? "<th>\"Please call me\"</th>" : ""}</tr></thead><tbody>${d.map(b => `<tr><td><b>${esc(b[0])}</b></td><td>${esc(b[1])}</td><td>${esc(b[2])}</td>${mine ? `<td>${b[0] === mine ? "You" : `<b>*51${esc(b[0])}${esc(mine)}0</b>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : "<p>No mailboxes yet.</p>"}</section>`, { back: home });
+  if ($("find")) $("find").oninput = e => { for (const tr of app.querySelectorAll("tbody tr")) tr.hidden = !tr.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase()); };
+}
+
+function verify(then) {
+    if (!me.radio) { home(); say("Set up your authenticator first. You need its code for this.", true); return; }
+    show(`<form class="card narrow" data-act="go"><h2>Confirm it's you</h2><p class="muted">Enter the code your authenticator shows for ID ${esc(me.radio)}. It lasts 15 minutes.</p>${field("code", "6-digit code", CODE)}<div class="row"><button>Continue</button><button type="button" class="link" data-act="back">Back</button></div></form>`,
+      { go: async f => { me = await api("verify", f); await then(); }, back: home });
+}
+
+const LISTS = {
+  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first." },
+  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "One box for each callsign, 01 to 98. Club members get one when they are approved." },
+  emergency_autodialers: { title: "Emergency numbers", slot: 2, one: "emergency number", help: "On the radio, <b>*9</b> and the slot calls the number. <b>Never call these to test them.</b>" } };
+async function lists() {
+  if (!me.verified) return verify(lists);
+  const d = await api("lists"), box = n => n === "mailboxes", may = n => !n.startsWith("emergency") || me.rank === 3;
+  const line = (n, r) => { const L = LISTS[n], ro = may(n) ? "" : "readonly";
+    return `<div class="slot"><input aria-label="Slot" inputmode="numeric" maxlength="${L.slot}" value="${esc(r[0])}" ${ro}>${box(n) ? "" : `<input aria-label="Phone number" type="tel" placeholder="Phone number" value="${esc(r[1])}" ${ro}>`}<input aria-label="${box(n) ? "Callsign" : "Name"}" ${box(n) ? 'class="up" placeholder="Callsign"' : 'placeholder="Name to say, like W1AW mobile"'} value="${esc(r[box(n) ? 1 : 2])}" ${ro}>${ro ? "" : '<button type="button" class="link del">Delete</button>'}<div class="why" hidden></div></div>`; };
+  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>` + Object.keys(LISTS).map(n => { const L = LISTS[n];
+    return `<section class="card" id="L${n}"><h2>${L.title}</h2><p class="muted">${L.help}${may(n) ? "" : " Only administrators can change these."}</p><div class="slots">${d[n].rows.map(r => line(n, r)).join("")}</div>
+      ${may(n) ? `<div class="row" style="margin-top:12px"><button type="button" class="alt add">Add ${/^[aeiou]/.test(L.one) ? "an" : "a"} ${L.one}</button><button data-act="save" data-name="${n}">Save</button>${box(n) ? '<button class="alt" data-act="give">Give every member a box</button>' : ""}<span class="muted state"></span></div>` : ""}</section>`; }).join("") +
+    `<p class="muted">Autodialers and mailboxes reach the other nodes within about an hour of the first change saved here. That replaces the lists they have now.</p>`,
+    { back: home, give: async () => { await api("giveboxes"); await lists(); say("Everyone who is a Power User or above has a mailbox."); },
+      save: async x => { const rows = read(x.name), bad = check(x.name); if (bad) throw new Error("Fix the lines marked in red first."); await api("savelist", { name: x.name, seen: d[x.name].seen, rows }); await lists(); say(`${LISTS[x.name].title} saved.`); } });
+  const sec = n => $("L" + n), read = n => [...sec(n).querySelectorAll(".slot")].map(s => [...s.querySelectorAll("input")].map(i => i.value.trim()));
+  // Marks mistakes while typing; the server checks everything again
+  function check(n) {
+    const rows = read(n), els = sec(n).querySelectorAll(".slot"); let bad = 0;
+    rows.forEach((r, i) => {
+      const same = (k, f = v => v) => r[k] && rows.findIndex((o, j) => j !== i && f(o[k]) === f(r[k]));
+      let why = "", warn = "";
+      const digits = v => v.replace(/\D/g, ""), up = v => v.toUpperCase();
+      if (!new RegExp(`^\\d{${LISTS[n].slot}}$`).test(r[0])) why = `The slot must be ${LISTS[n].slot} digits.`;
+      else if (same(0) >= 0) why = `Slot ${r[0]} is used twice.`;
+      else if (box(n)) { if (/^(00|99)$/.test(r[0]) && !d[n].rows.some(o => o[0] === r[0] && up(o[1]) === up(r[1]))) why = "00 and 99 are reserved. Use 01 to 98."; else if (!r[1]) why = "Enter a callsign."; else if (same(1, up) >= 0) why = `${up(r[1])} has two mailboxes.`; }
+      else if (digits(r[1]).length < 7) why = "Enter a phone number of at least 7 digits.";
+      else if (!r[2]) why = "Enter a name.";
+      else if (same(1, digits) >= 0) warn = `Same number as slot ${rows[same(1, digits)][0]}. That's allowed.`;
+      const w = els[i].querySelector(".why"); w.textContent = why || warn; w.hidden = !(why || warn); w.classList.toggle("bad", !!why);
+      if (why) bad++;
+    });
+    return bad;
+  }
+  for (const n in LISTS) if (may(n)) {
+    const s = sec(n), changed = () => { check(n); s.querySelector(".state").textContent = "Not saved yet"; };
+    s.addEventListener("input", changed);
+    s.addEventListener("click", e => { if (e.target.classList.contains("del")) { e.target.closest(".slot").remove(); changed(); } });
+    s.querySelector(".add").onclick = () => {
+      const used = new Set(read(n).map(r => r[0])), w = LISTS[n].slot;
+      let i = w === 3 ? 100 : n === "mailboxes" ? 1 : 10; while (used.has(String(i).padStart(w, "0"))) i++;
+      s.querySelector(".slots").insertAdjacentHTML("beforeend", line(n, [String(i).padStart(w, "0"), "", ""]));
+      s.querySelector(".slot:last-child input:nth-of-type(2)").focus(); s.querySelector(".state").textContent = "Not saved yet";
+    };
+  }
+}
+
+async function admin() {
+  if (!me.verified) return verify(admin);
+  const d = await api("list"), wait = d.people.filter(p => p.status === "pending"), rest = d.people.filter(p => p.status !== "pending");
+  const pick = (l, id) => `<select aria-label="Level for ${id}">${Object.keys(LEVELS).map(k => `<option value="${k}" ${k === l ? "selected" : ""}>${name(k)}</option>`).join("")}</select>`;
+  const who = p => `<b>${esc(p.call)}</b> ${esc(p.name)}<br><span class="muted">${p.email ? esc(p.email) : "No email"} · ${p.phone ? esc(p.phone) : "No phone"}</span>`;
+  const by = l => l[4] ? ` by ${esc(l[4])}` : "";
+  const code = (a, call) => { let s = []; if (a.setup) s.push(`Give ${call} this authenticator setup code: ${a.setup} (works once, for 7 days).`); if (a.code) s.push(`Give ${call} this code: ${a.code} (works once).`); return s.join(" "); };
+  const again = async (text, bad) => { me = await api("me"); await admin(); say(text, bad); };
+  const level = el => el.closest(".person").querySelector("select").value;
+  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>
+    ${wait.length ? `<section class="card wide"><h2>Waiting for approval</h2>${wait.map(p => `<div class="person"><div class="row"><div class="who">${who(p)}<br><span class="muted">Asked ${when(p.created)}</span>${p.why ? `<br>"${esc(p.why)}"` : ""}</div>${pick("user", esc(p.call))}
+      <div class="row"><button data-act="approve" data-call="${esc(p.call)}">Approve</button><button class="bad" data-act="deny" data-call="${esc(p.call)}">Deny</button></div></div></div>`).join("")}</section>` : ""}
+    <section class="card wide"><h2>People</h2>${rest.map(p => `<div class="person"><div class="row"><div class="who">${who(p)}<br><span class="muted">Last signed in: ${when(p.last)}${p.radio ? ` · Radio ID ${esc(p.radio)}` : ""}${p.box ? ` · Mailbox ${esc(p.box)}` : ""}</span>${p.error ? `<br><span style="color:var(--bad)">Radio login: ${esc(p.error)}</span>` : ""}</div>${pick(p.level, esc(p.call))}<button class="alt" data-act="level" data-call="${esc(p.call)}">Save</button></div>
+      <details><summary>More</summary><div class="row" style="margin-top:8px"><button class="alt" data-act="resetcode" data-call="${esc(p.call)}">Password code</button>${p.level === "operator" || p.level === "administrator" ? `<button class="alt" data-act="setupcode" data-call="${esc(p.call)}">Authenticator code</button>` : ""}
+      ${p.call === me.call ? "" : `<button class="bad" data-act="remove" data-call="${esc(p.call)}">Remove</button>`}</div>
+      <form data-act="details" style="margin-top:14px"><input type="hidden" name="call" value="${esc(p.call)}">${field("name", "Name", `maxlength="60" value="${esc(p.name)}"`)}${field("email", "Email", `type="email" maxlength="120" value="${esc(p.email)}"`)}${field("phone", "Phone", `type="tel" maxlength="30" value="${esc(p.phone)}"`)}<button class="alt">Save details</button></form></details></div>`).join("")}</section>
+    <section class="card"><details><summary>Add someone</summary><form data-act="add" style="margin-top:12px">${field("call", "Callsign", 'class="up" maxlength="8" required autocomplete="off"')}${field("name", "Name", 'maxlength="60"', "Optional")}${field("email", "Email", 'type="email" maxlength="120"', "Optional")}${field("phone", "Phone", 'type="tel" maxlength="30"', "Optional")}<label>Level${pick("power", "the new account").replace("<select", '<select name="level"')}</label><button>Add</button></form></details></section>
+    <section class="card"><h2>What the levels mean</h2><dl>${Object.keys(LEVELS).map(k => `<dt>${name(k)}</dt><dd>${LEVELS[k][2]}</dd>`).join("")}</dl>${d.mail ? "" : '<p class="note">Email isn\'t set up, so give people their codes yourself. To set it up, run <b>accountkeeper.sh mail</b> on the hub.</p>'}</section>
+    <section class="card"><details><summary>History</summary><ul class="log">${d.log.map(l => `<li><span class="muted">${when(l[0])}</span> <b>${esc(l[2])}</b> ${esc(l[1])}${l[3] ? `: ${esc(l[3])}` : ""}${by(l)}</li>`).join("")}</ul></details></section>`,
+    { back: home,
+      approve: async (x, el) => { const l = level(el), a = await api("approve", { call: x.call, level: l }); await again(`${x.call} is approved as ${name(l)}.${a.mailed ? " They were sent an email." : ""} ${code(a, x.call)}`); },
+      deny: twice(async x => { const a = await api("deny", { call: x.call, tell: true }); await again(`${x.call} was denied.${a.mailed ? " They were sent an email." : ""}`); }),
+      level: async (x, el) => { const l = level(el), a = await api("level", { call: x.call, level: l }); if (x.call === me.call && l !== "administrator") { me = await api("me"); home(); return; } await again(`${x.call} is now ${name(l)}. ${code(a, x.call)}`); },
+      details: async f => { await api("details_of", f); await again(`${f.call}: details saved.`); },
+      add: async f => { const a = await api("add", f); await again(`${f.call.toUpperCase()} was added. ${code(a, f.call.toUpperCase())}`); },
+      resetcode: async x => { say(code(await api("resetcode", x), x.call)); }, setupcode: async x => { say(code({ setup: (await api("setupcode", x)).code }, x.call)); },
+      remove: twice(async x => { await api("remove", x); await again(`${x.call} was removed.`); }) });
+}
+// Buttons that can't be undone need a second press
+function twice(f) {
+  return async (x, el) => {
+    if (el.dataset.sure) return f(x, el);
+    const t = el.textContent; el.dataset.sure = "1"; el.textContent = `${t} ${x.call}?`;
+    setTimeout(() => { delete el.dataset.sure; el.textContent = t; }, 5000);
+  };
+}
+
+$("out").onclick = async () => { say(""); try { await api("logout"); } catch { } await allmonOut(); localStorage.setItem("rec.signed", "0"); me = null; signin(); };
+(async () => {
+  if (location.protocol !== "https:") { location.replace("https://" + location.host + location.pathname + location.search); return; }
+  try { me = await api("me"); next(); } catch (e) { signin(); if (e.status !== 401) say(e.message, true); }
+})();
+</script>
+</body>
+</html>

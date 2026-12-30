@@ -13,8 +13,8 @@
   [[AFSK packet, line of its meaning, ...], ...], events], with events from the node's activity log as a flat
   list of second, number in "labels", duration (for received signals, else 0);
   times are shown in the viewer's time zone.  Signed-in
-  visitors also get stars to mark recordings to keep, those kept past the usual
-  time, and the Commands view, all from /recordings-private (markkeeper.sh): each
+  administrators also get stars to mark recordings to keep and those kept past
+  the usual time, and control operators the Commands view, all from /recordings-private (markkeeper.sh): each
   command is [time, source, operator, result, code, name] (auditkeeper.sh).
 -->
 <style>
@@ -174,12 +174,12 @@ function total(s) {
   return h ? `${h}h ${m}m` : m ? `${m}m ${r}s` : `${r}s`;
 }
 
-// Asked for only in a browser that signed in, so nobody else gets a password prompt
+// Asked for only in a browser that signed in on the account page
 const PRIVATE = "/recordings-private";
 async function loadPrivate() {
   if (location.protocol !== "https:" || store.get("signed", "0") !== "1") return null;
   const r = await fetch(PRIVATE, { cache: "no-store" });
-  if (r.status === 401) { store.set("signed", "0"); return null; }
+  if (r.status === 401 || r.status === 403) { store.set("signed", "0"); return null; }
   if (!r.ok) throw new Error(`Signed-in data unavailable (HTTP ${r.status}).`);
   return { marked: {}, commands: {}, kept: {}, ...await r.json() };
 }
@@ -265,7 +265,7 @@ function render(keepOpen) {
   // Days newest first; recordings within a day in the order they happened
   const days = new Map();
   for (const [name, secs, start, pkts = [], flat = []] of nodes[S.node]) {
-    if (S.priv && S.mk && !marked.has(name)) continue;
+    if (S.priv && S.priv.mark && S.mk && !marked.has(name)) continue;
     // Kerchunks are short, so that filter goes before the length one
     if ((secs < S.min && !S.ker) || (S.pkt && !pkts.length)) continue;
     const evs = [];
@@ -312,7 +312,7 @@ function row(it) {
     `<span class="time">${t}</span><span class="dur">${it.secs.toFixed(1)} s</span>` +
     `<a class="dl" href="${el.dataset.src}" download title="Download">${ICON.down}</a><span class="prog"></span>`;
   el.querySelector(".play").onclick = () => toggle(el);
-  if (S.priv) el.querySelector(".time").append(star(it));
+  if (S.priv && S.priv.mark) el.querySelector(".time").append(star(it));
   if (it.evs.length) el.querySelector(".prog").before(events(el, it.evs));
   for (const [raw, ...meaning] of it.pkts) {
     const p = document.createElement("span");
@@ -426,14 +426,21 @@ audio.addEventListener("ended", () => {
   else S.row = null;
 });
 
+async function signOut() {
+  store.set("signed", "0");
+  await fetch("/account-api", { method: "POST", headers: { "X-Account": "1", "Content-Type": "application/json" }, body: '{"do":"logout"}' }).catch(() => {});
+  await fetch("/allmon3/master/auth/logout").catch(() => {});
+  location.reload();
+}
+
 function footer() {
   const u = S.data.updated ? fStamp.format(new Date(S.data.updated * 1000)) : "unknown";
   $("foot").textContent = `List updated ${u} · times shown in ${tz}`;
   const a = $("sign");
   a.hidden = !S.data.signin;
   a.textContent = S.priv ? "Sign out" : "Sign in";
-  a.href = S.priv ? "#" : "https://" + location.hostname + PRIVATE + "?signin" + location.hash;
-  a.onclick = S.priv ? e => { e.preventDefault(); store.set("signed", "0"); location.reload(); } : null;
+  a.href = S.priv ? "#" : "https://" + location.host + "/account/?next=recordings";
+  a.onclick = S.priv ? e => { e.preventDefault(); signOut(); } : null;
 }
 
 async function refresh() {
@@ -448,7 +455,8 @@ async function refresh() {
     S.priv = p;
     S.seen = JSON.stringify(p);
     for (const n in p ? p.kept : {}) if (d.nodes[n]) d.nodes[n] = p.kept[n].concat(d.nodes[n]);
-    $("vcmd").hidden = $("mkl").hidden = !p;
+    $("vcmd").hidden = !p;
+    $("mkl").hidden = !(p && p.mark);
     if (!p && S.view === "cmd") show("rec");
     S.row = null;
     render(open);
