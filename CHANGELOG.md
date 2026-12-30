@@ -4,6 +4,17 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [2.0.18] - 2026-12-30
+
+### Changed
+- **Mail takes up to 11 digits (`*51`)** — Eight left no room for a phone number with its area code. Numbers of 10 or 11 digits are said in groups.
+
+### Fixed
+- **Emergency autodial slots (`*9` + slot) never worked** — Nothing read `emergency_autodialers.txt`: `*910` dialed "10". The slot's number is now looked up, its tag said, and the call made; the made-up numbers in the shipped file are refused. A call that can't be made says "phone patch off" instead of nothing. `upgrade.sh` adds this to an existing `[e911]` context, keeping its trunk.
+- **Child nodes had their own emergency list** — Usually still the shipped example. `configkeeper.sh` now copies the hub's.
+
+---
+
 ## [2.0.17] - 2026-12-30
 
 ### Added

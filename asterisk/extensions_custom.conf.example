@@ -1,5 +1,17 @@
 ;[e911]
-;define your own autodial rules
+; *9 + 2-digit slot (emergency_autodialers.txt), or *9 + the whole number.
+; upgrade.sh adds the slots and the spoken failure to an [e911] without them.
+;exten => _XX,1,NoOp(Emergency autodial: slot ${EXTEN})
+; same => n,System(/opt/app_rpt/bin/autodialer.sh emergency ${EXTEN})
+; same => n,GotoIf($["${SYSTEMSTATUS}" != "SUCCESS"]?done)
+; same => n,Set(EANUM=${DB(autodial/e${EXTEN})})
+; same => n,GotoIf($["${EANUM}" = ""]?done)
+; same => n,Goto(e911,${EANUM},1)
+; same => n(done),Hangup()
+;exten => _X.,1,NoOp(***EMERGENCY CALL***)
+; same => n,Dial(PJSIP/${EXTEN}@PBX,300)
+; same => n,ExecIf($["${DIALSTATUS}" = "CHANUNAVAIL" | "${DIALSTATUS}" = "CONGESTION"]?System(/opt/app_rpt/bin/saymsg.sh phone patch off))
+; same => n,Hangup()
 
 ;[pbx]
 ;define your own dial rules
@@ -73,7 +85,7 @@ exten => _XX.,1,NoOp(Message Writer: ${EXTEN})
 ; Mailboxes & Demonstration Messages
 ; Mailboxes (mailkeeper.sh; 2-digit boxes listed in mailboxes.txt)
 ;   *51<to><from><n>[<digits>]   leave predefined message n (slot 40+n),
-;                                optionally followed by up to 8 digits
+;                                optionally followed by up to 11 digits
 ;                                (no separator: "*" would start a new
 ;                                command)
 ;   *52<box>     read a mailbox

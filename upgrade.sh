@@ -938,6 +938,42 @@ migrate_autopatch_function() {
     return 0
 }
 
+# *9 dialed whatever was keyed, so a slot number (*910) called "10".  Look
+# slots up in emergency_autodialers.txt, and say so when a call can't be made.
+# The node's own trunk and rules in [e911] stay as they are.
+add_emergency_slots() {
+    local ext live_changed=0
+    for ext in /etc/asterisk/custom/extensions.conf "$BACKUP_BASE"/*/extensions.conf; do
+        [[ -f "$ext" ]] || continue
+        grep -q '^\[e911\]' "$ext" || continue
+        # Already there, or two-digit rules of the owner's own
+        sed -n '/^\[e911\]/,/^\[[^e]/p' "$ext" | grep -qE '^exten => _XX,|autodialer\.sh emergency' && continue
+        awk -v base="$INSTALL_BASE" '
+            /^\[/ { in911 = ($0 ~ /^\[e911\]/) }
+            { print }
+            /^\[e911\]/ {
+                print "exten => _XX,1,NoOp(Emergency autodial: slot ${EXTEN})"
+                print " same => n,System(" base "/bin/autodialer.sh emergency ${EXTEN})"
+                print " same => n,GotoIf($[\"${SYSTEMSTATUS}\" != \"SUCCESS\"]?done)"
+                print " same => n,Set(EANUM=${DB(autodial/e${EXTEN})})"
+                print " same => n,GotoIf($[\"${EANUM}\" = \"\"]?done)"
+                print " same => n,Goto(e911,${EANUM},1)"
+                print " same => n(done),Hangup()"
+            }
+            in911 && /^(exten| same) *=> *(_X\.,)?n,Dial\(/ {
+                print " same => n,ExecIf($[\"${DIALSTATUS}\" = \"CHANUNAVAIL\" | \"${DIALSTATUS}\" = \"CONGESTION\"]?System(" base "/bin/saymsg.sh phone patch off))"
+            }' "$ext" >"$ext.new"
+        if [[ -s "$ext.new" ]]; then
+            cat "$ext.new" >"$ext" # keeps its owner and mode
+            log_info "Emergency autodial slots (*9 + slot) work: $ext"
+            [[ "$ext" == /etc/asterisk/custom/extensions.conf ]] && live_changed=1
+        fi
+        rm -f "$ext.new"
+    done
+    if [[ $live_changed -eq 1 ]]; then asterisk -rx "dialplan reload" &>/dev/null || true; fi
+    return 0
+}
+
 # Settings app_rpt doesn't read come out of rpt.conf and the hub's copies: the
 # time-out timer is totime, not tx_timeout and rx_timeout, so every node had
 # app_rpt's 3 minutes, which it keeps.  node_lookup_method belongs in [general].
@@ -1257,6 +1293,7 @@ install_new_features() {
     add_rpt_functions '^C913[[:space:]]*=' '^C913=' '^C912[[:space:]]*=' \
         'statekeeper.sh idle' "Leave a forgotten mode (*C913)"
     tidy_rpt_settings
+    add_emergency_slots
     add_rpt_functions '^B' '^B=autopatchup,context=remotebase' '^D[[:space:]]*=' \
         'context=remotebase' "Remote base (*B)"
     add_rpt_functions '^C[A-D][[:space:]]*=' '^C[A-D]=' '^C70[[:space:]]*=' \

@@ -166,6 +166,9 @@ pull_dir "${BINDIR}" "${BINDIR}"
 # Update utility scripts (install, upgrade, repair, uninstall, migrate-lang)
 pull_dir "${UTILDIR}" "${UTILDIR}"
 
+# Emergency numbers (*9) are the hub's
+pull_file "${BASEDIR}/lib/emergency_autodialers.txt" "${BASEDIR}/lib/emergency_autodialers.txt"
+
 # Update sound files
 # SNDNODES normally lives inside SNDRPT (rpt/nodenames), which the SNDRPT
 # mirror already covers; syncing it separately failed on hubs without one.

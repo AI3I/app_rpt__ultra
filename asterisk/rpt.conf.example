@@ -311,7 +311,7 @@ patchdown=rpt/callterminated
 3=ilink,3                                                                                 ; Connect specified link in transceive mode
 4=ilink,4                                                                                 ; Enter command mode on specific link
 50=macro,4                                                                                ; Prefix to call stored macros (4 digit length)
-51=autopatchup,context=mailwriter,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Leave mail ( *51 + to box + from box + message 0-9 [+ up to 8 digits] )
+51=autopatchup,context=mailwriter,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Leave mail ( *51 + to box + from box + message 0-9 [+ up to 11 digits] )
 52=autopatchup,context=mailreader,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Read mail ( *52 + box )
 53=autopatchup,context=mailclear,noct=0,farenddisconnect=1,dialtime=10000,quiet=1         ; Clear mail ( *53 + box )
 54=autopatchup,context=demoreader,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Demonstration message with callsign ( *54 + message 1-5 + box )
@@ -351,7 +351,7 @@ patchdown=rpt/callterminated
 8404=cop,48,!330/1000,!832/3000                                                           ; Long Tone Zero (LiTZ) paging tones
 8405=cop,48,!330/1000,!928/3000                                                           ; Severe Weather Alert paging tones
 
-9=autopatchup,context=e911,noct=1,farenddisconnect=1,dialtime=900000,quiet=0              ; Refer to emergency_autodials.txt ( *9 + slot )
+9=autopatchup,context=e911,noct=1,farenddisconnect=1,dialtime=900000,quiet=0              ; Emergency call ( *9 + 2-digit slot in emergency_autodialers.txt, or the whole number )
 
 A=autopatchup,context=autopatch,noct=1,farenddisconnect=1,dialtime=300000,quiet=0         ; Autopatch ( *A + number, read back first; *AA redials )
 D=autopatchdn                                                                             ; Disconnect Autopatch ( *D )

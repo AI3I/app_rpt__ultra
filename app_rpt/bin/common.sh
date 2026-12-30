@@ -112,6 +112,17 @@ die_with_error() {
     exit 1
 }
 
+# The number in groups, as it's usually said: 3-4, 3-3-4 or 1-3-3-4.
+group_number() {
+    local n="$1"
+    case ${#n} in
+    7) echo "${n:0:3} , ${n:3}" ;;
+    10) echo "${n:0:3} , ${n:3:3} , ${n:6}" ;;
+    11) echo "${n:0:1} , ${n:1:3} , ${n:4:3} , ${n:7}" ;;
+    *) echo "$n" ;;
+    esac
+}
+
 # Exit with error message (no sound)
 # Usage: die "error message"
 die() {

@@ -33,7 +33,12 @@
 #    "number" reads back a number about to be dialed by *A (the [autopatch]
 #    context), in the same groups, and waits for the readback to finish.
 #
+#    "emergency" does the same for *9 and a 2-digit slot in ${EMERGENCYDIAL}
+#    (emergency_autodialers.txt), for the [e911] context.  It says the tag but
+#    not the number, to be quick, and works in every operating mode.
+#
 #    USAGE:
+#      autodialer.sh emergency <slot>  Say emergency slot's tag, then hand its number to the dialplan
 #      autodialer.sh dial <slot>       Read back slot, then hand its number to the dialplan
 #      autodialer.sh say <slot>        Read back slot only
 #      autodialer.sh number <number>   Read back a number before *A dials it
@@ -42,20 +47,10 @@ source "%%BASEDIR%%/bin/common.sh"
 set -euo pipefail
 
 AUTODIAL="${AUTODIAL:-$BASEDIR/lib/autodialers.txt}"
+EMERGENCYDIAL="${EMERGENCYDIAL:-$BASEDIR/lib/emergency_autodialers.txt}"
 
 action="${1:-}"
 slot="${2:-}"
-
-# The number in groups, as it's usually said: 3-4, 3-3-4 or 1-3-3-4.
-group_number() {
-    local n="$1"
-    case ${#n} in
-    7) echo "${n:0:3} , ${n:3}" ;;
-    10) echo "${n:0:3} , ${n:3:3} , ${n:6}" ;;
-    11) echo "${n:0:1} , ${n:1:3} , ${n:4:3} , ${n:7}" ;;
-    *) echo "$n" ;;
-    esac
-}
 
 # Play a built readback and wait until it has been heard (8000 bytes a
 # second, plus a moment for app_rpt to start it).
@@ -64,8 +59,26 @@ play_and_wait() {
     sleep $(($(stat -c %s "$1.ulaw") / 8000 + 2))
 }
 
-# The operating mode has the autopatch off (statekeeper.sh).  Emergency
-# autodials (*9) don't come through here, so they always work.
+if [[ "$action" == "emergency" ]]; then
+    [[ "$slot" =~ ^[0-9]{2}$ ]] || die "Usage: autodialer.sh emergency <2-digit slot>"
+    # Never leave an old number behind for the dialplan
+    asterisk -rx "database del autodial e$slot" &>/dev/null || true
+    line=$(awk -v s="$slot" '$1 == s && $2 ~ /^[0-9]+$/ && length($2) >= 7 { print; exit }' "$EMERGENCYDIAL" 2>/dev/null || true)
+    read -r _ number tag <<<"$line" || true
+    [[ -n "${number:-}" ]] || die_with_error "Emergency slot $slot is not in $EMERGENCYDIAL; nothing dialed"
+    # The numbers in the file as shipped are made up
+    [[ ! "$number" =~ 5551212$ ]] || die_with_error "Emergency slot $slot still has its example number; nothing dialed"
+    asterisk -rx "database put autodial e$slot $number" &>/dev/null ||
+        die_with_error "Could not store emergency slot $slot for the dialplan; nothing dialed"
+    log "Emergency slot $slot: dialing ${tag:-$number}"
+    # A readback that can't be made must not stop the call
+    reply="$BASEDIR/lib/say/emergency_$slot"
+    mkdir -p "$(dirname "$reply")" || true
+    if [[ -n "$tag" ]] && "$BINDIR/saymsg.sh" -f "$reply" $tag; then play_and_wait "$reply" || true; fi
+    exit 0
+fi
+
+# The operating mode has the autopatch off (statekeeper.sh)
 if [[ "$action" != "say" ]] && grep -q '^; Autopatch off:' "$RPTCONF" 2>/dev/null; then
     log "Autopatch is off in this operating mode; not dialed"
     if grep -q '^telemdefault=1' "$RPTCONF"; then "$BINDIR/saymsg.sh" phone patch off; fi

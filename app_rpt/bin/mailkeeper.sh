@@ -22,7 +22,7 @@
 #    box number (00-99) in ${MAILBOX} (mailboxes.txt, "<box> <callsign>").  Mail
 #    is one of ten predefined messages, slots 40-49 (custom/mailbox_0 ..
 #    mailbox_9, programmed like any other message), left for one box from
-#    another, optionally followed by up to 8 digits ("call me at ... 5551212"),
+#    another, optionally followed by up to 11 digits ("call me at ... 5551212"),
 #    keyed straight after the message number: no separator, because "*" would
 #    start a new command.
 #    ${MAILINDEX} holds the mail, one message per line:
@@ -117,8 +117,8 @@ refresh() {
 
 case "${1:-}" in
 leave)
-    [[ "${2:-}" =~ ^([0-9]{2})([0-9]{2})([0-9])([0-9]{0,8})$ ]] ||
-        fail "leave needs <to box><from box><message>[<up to 8 digits>], got '${2:-}'; nothing left"
+    [[ "${2:-}" =~ ^([0-9]{2})([0-9]{2})([0-9])([0-9]{0,11})$ ]] ||
+        fail "leave needs <to box><from box><message>[<up to 11 digits>], got '${2:-}'; nothing left"
     to="${BASH_REMATCH[1]}"
     from="${BASH_REMATCH[2]}"
     msg="${BASH_REMATCH[3]}"
@@ -142,6 +142,8 @@ read)
             log_error "Mailbox $box: message slot $((40 + msg)) is no longer recorded; that message was skipped"
             continue
         fi
+        # A phone number with its area code is said in groups
+        [[ ${#digits} -lt 10 ]] || digits=", $(group_number "$digits")"
         tokens+=" , , from $(box_call "$from") , $(when "$epoch") , $(msg_sound "$msg") $digits"
         count=$((count + 1))
     done < <(valid_mail | awk -v box="$box" '$1 == box' | sort -k4,4n)

@@ -108,10 +108,10 @@ The RC-850's demo prefix played the stored IDs, the time and the firmware level.
 |Call slot + demo tag|`*54` (below)|
 
 ### Mailboxes
-Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <callsign>`). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 8 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
+Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <callsign>`). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
 ```
 *51TTFFN        - Leave message N (slot 4N) for box TT from box FF
-*51TTFFNDDDD    - ...followed straight on by up to 8 digits
+*51TTFFNDDDD    - ...followed straight on by up to 11 digits
                   e.g. *51060545551212 leaves slot 44 for box 06 from
                   box 05, with "5 5 5 1 2 1 2"
 *52BB           - Read mailbox BB: callsign, count, then each message:
@@ -157,7 +157,15 @@ Autodial slots are 3-digit numbers in `/opt/app_rpt/lib/autodialers.txt`, one pe
 ```
 *60SSS   - Autodial slot SSS
 ```
-In the tag, capitals and digits are spelled out and lowercase words are spoken from the `_male` vocabulary (`sounds/_male`). A lowercase word that isn't there is spelled instead, and logged. Dialing needs a working `[pbx]` context (a phone route) on the node; without one, the slot is read back and the call goes nowhere. The emergency autodial slots (`emergency_autodialers.txt`, `*9`) are separate and unchanged.
+In the tag, capitals and digits are spelled out and lowercase words are spoken from the `_male` vocabulary (`sounds/_male`). A lowercase word that isn't there is spelled instead, and logged. Dialing needs a working `[pbx]` context (a phone route) on the node; without one, the slot is read back and the call goes nowhere. The emergency slots below are separate.
+
+### Emergency Autodial
+```
+*9SS          - Call emergency slot SS: its tag is said, then the number is dialed
+*9<number>    - Call any number directly
+*D            - Hang up
+```
+Slots are 2-digit numbers in `/opt/app_rpt/lib/emergency_autodialers.txt` (`<slot> <number> <tag>`). The shipped numbers are made up and are refused until you replace them. `*9` works in every operating mode, needs an `[e911]` context with a phone route, and says "phone patch off" when there is none. Child nodes get the hub's list. Arrange a test call with each center before relying on it.
 
 ### Autopatch Readback & Redial
 `*A` reads the number back in groups before dialing it ("4 1 2 ... 5 5 5 ... 1 2 1 2"), as the RC-850 and CAT controllers did. The number is dialed 1.5 seconds after the last digit. A number the node's `[pbx]` context has no match for is refused with "program error" and not dialed.
