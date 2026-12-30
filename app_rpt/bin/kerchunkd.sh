@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -74,7 +74,7 @@ load_settings() {
 # Format: Timestamp, Node, Duration, Consecutive, Reminder, Type, State
 log_stats() {
     local state now
-    state=$(asterisk -rx "rpt stats ${MYNODE}" 2>/dev/null | awk -F: '/^Selected system state/ { gsub(/ /, "", $2); print $2 }') || true
+    state=$(cat "${BASEDIR}/lib/last_state_${MYNODE}" 2>/dev/null) || true
     printf -v now '%(%Y-%m-%d %H:%M:%S)T' -1
     echo "${now}, ${MYNODE}, ${1}s, ${2}, ${3}, ${4}, state_${state:-unknown}" >>"$STATS_LOG"
 }

@@ -5,12 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Recordings</title>
 <!--
+  Copyright (C) 2020-2027 John D. Lewis (AI3I); GNU GPL version 3 or later.
+
   app_rpt__ultra recordings page.  Installed as /opt/asterisk/index.html and
   served at /recordings/.  Plays from recordings.json, which recordkeeper.sh
   rebuilds every minute.  Each entry is [file, seconds, start (Unix time),
   [[AFSK packet, line of its meaning, ...], ...], events], with events from the node's activity log as a flat
   list of second, number in "labels", duration (for received signals, else 0);
-  times are shown in the viewer's time zone.
+  times are shown in the viewer's time zone.  Signed-in
+  visitors also get stars to mark recordings to keep, those kept past the usual
+  time, and the Commands view, all from /recordings-private (markkeeper.sh): each
+  command is [time, source, operator, result, code, name] (auditkeeper.sh).
 -->
 <style>
 :root {
@@ -40,10 +45,11 @@ h1 { font-size: 19px; font-weight: 650; margin: 16px 0 10px; }
 .tabs button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .tabs button[aria-pressed="true"] span { color: inherit; opacity: .8; }
 .tabs button.none:not([aria-pressed="true"]) { color: var(--muted); }
-.opts { margin-left: auto; display: flex; gap: 14px; align-items: center; color: var(--muted); font-size: 13px; }
+.opts[hidden] { display: none !important; }
+.opts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--muted); font-size: 13px; }
 .opts select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line);
   border-radius: 6px; padding: 2px 4px; }
-.opts label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+.opts label { display: flex; white-space: nowrap; gap: 5px; align-items: center; cursor: pointer; }
 details { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 12px 0; overflow: hidden; }
 summary { cursor: pointer; list-style: none; padding: 10px 14px; display: flex;
   justify-content: space-between; gap: 12px; font-weight: 600; }
@@ -75,6 +81,19 @@ summary .meta { color: var(--muted); font-weight: 400; font-size: 13px; white-sp
 .ev button:hover { background: var(--line); color: var(--fg); }
 .ev button.rx { color: var(--accent); font-weight: 600; }
 .ev button.ker { font-weight: 600; }
+[hidden] { display: none !important; }
+.star { font: inherit; font-size: 17px; line-height: 1; margin-left: 8px; padding: 2px 4px; border: 0; background: none;
+  color: var(--muted); cursor: pointer; }
+.star[aria-pressed="true"] { color: #d29922; }
+footer a { color: inherit; margin-left: 8px; }
+.views { display: flex; gap: 16px; align-items: baseline; }
+.views button { font: inherit; font-size: 19px; font-weight: 650; margin: 16px 0 10px; padding: 0; border: 0;
+  background: none; color: var(--muted); cursor: pointer; }
+.views button[aria-pressed="true"] { color: var(--fg); }
+.cmd { display: grid; grid-template-columns: 104px 1fr auto; gap: 0 12px; padding: 6px 14px; border-top: 1px solid var(--line); }
+.cmd .who { text-align: right; }
+.cmd small { grid-column: 2 / -1; color: var(--muted); font-size: 12.5px; }
+.cmd .no { color: #d1242f; }
 .prog { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); }
 .note { color: var(--muted); padding: 32px 0; text-align: center; }
 footer { color: var(--muted); font-size: 12px; padding: 8px 0 32px; }
@@ -83,10 +102,16 @@ footer { color: var(--muted); font-size: 12px; padding: 8px 0 32px; }
 <body>
 <header>
   <div class="wrap">
-    <h1>Recordings</h1>
+    <div class="views" id="views">
+      <button id="vrec" aria-pressed="true">Recordings</button>
+      <button id="vcmd" aria-pressed="false" hidden>Commands</button>
+    </div>
     <div class="bar">
       <div class="tabs" id="tabs"></div>
-      <div class="opts">
+      <div class="opts" id="copts" hidden>
+        <label title="Commands the node ran by itself"><input type="checkbox" id="autoc"> Scheduled and startup too</label>
+      </div>
+      <div class="opts" id="ropts">
         <label>Hide shorter than
           <select id="min">
             <option value="0">—</option>
@@ -98,13 +123,14 @@ footer { color: var(--muted); font-size: 12px; padding: 8px 0 32px; }
         <label title="Hide recordings in which nothing was received: only IDs, announcements and the like"><input type="checkbox" id="rx"> Received only</label>
         <label><input type="checkbox" id="pkt"> Packets only</label>
         <label title="Recordings in which someone keyed up briefly four or more times in a row"><input type="checkbox" id="ker"> Kerchunking only</label>
+        <label id="mkl" hidden title="Recordings you starred to keep"><input type="checkbox" id="mk"> Marked only</label>
         <label><input type="checkbox" id="auto"> Play next</label>
       </div>
     </div>
   </div>
 </header>
 <main class="wrap" id="list"><p class="note">Loading…</p></main>
-<footer class="wrap" id="foot"></footer>
+<footer class="wrap"><span id="foot"></span> <a id="sign" href="#" hidden></a></footer>
 
 <script>
 "use strict";
@@ -122,6 +148,8 @@ const S = {
   min: +store.get("min", 0), auto: store.get("auto", "1") === "1",
   pkt: store.get("pkt", "0") === "1", rx: store.get("rx", "0") === "1",
   ker: store.get("ker", "0") === "1",
+  mk: store.get("mk", "0") === "1", autoc: store.get("autoc", "0") === "1",
+  view: "rec", priv: null,    // from /recordings-private when signed in
   row: null              // row element currently loaded in the player
 };
 const audio = new Audio();
@@ -146,6 +174,16 @@ function total(s) {
   return h ? `${h}h ${m}m` : m ? `${m}m ${r}s` : `${r}s`;
 }
 
+// Asked for only in a browser that signed in, so nobody else gets a password prompt
+const PRIVATE = "/recordings-private";
+async function loadPrivate() {
+  if (location.protocol !== "https:" || store.get("signed", "0") !== "1") return null;
+  const r = await fetch(PRIVATE, { cache: "no-store" });
+  if (r.status === 401) { store.set("signed", "0"); return null; }
+  if (!r.ok) throw new Error(`Signed-in data unavailable (HTTP ${r.status}).`);
+  return { marked: {}, commands: {}, kept: {}, ...await r.json() };
+}
+
 async function load() {
   const r = await fetch("recordings.json", { cache: "no-cache" });
   if (!r.ok) throw new Error(r.status === 404 ? "No recordings index yet." : `Index unavailable (HTTP ${r.status}).`);
@@ -157,9 +195,10 @@ function tabs() {
   $("tabs").innerHTML = '<span class="lbl">Node</span>';
   for (const n of nodes) {
     const b = document.createElement("button");
-    const count = S.data.nodes[n].length;
+    const cmd = S.view === "cmd";
+    const count = cmd ? (S.priv.commands[n] || []).filter(c => S.autoc || (c[1] !== "schedule" && c[1] !== "startup")).length : S.data.nodes[n].length;
     b.setAttribute("aria-pressed", n === S.node);
-    b.title = `${count} recording${count === 1 ? "" : "s"} from node ${n}`;
+    b.title = `${count} ${cmd ? "command" : "recording"}${count === 1 ? "" : "s"} from node ${n}`;
     if (!count) b.className = "none";
     b.innerHTML = `${n}<span>${count}</span>`;
     b.onclick = () => { location.hash = n; };
@@ -167,21 +206,66 @@ function tabs() {
   }
 }
 
+const SOURCE = { radio: "on the air", schedule: "scheduled", startup: "at startup", macro: "macro or Allmon3" };
+function commands(keepOpen) {
+  const list = $("list"), days = new Map();
+  tabs();
+  for (const c of (S.priv.commands[S.node] || [])) {
+    if (!S.autoc && (c[1] === "schedule" || c[1] === "startup")) continue;
+    const d = new Date(c[0] * 1000), k = dayKey(d);
+    if (!days.has(k)) days.set(k, { date: d, items: [] });
+    days.get(k).items.push([d, ...c.slice(1)]);
+  }
+  list.innerHTML = days.size ? "" : `<p class="note">No commands recorded from node ${S.node}.</p>`;
+  [...days.entries()].reverse().forEach(([k, day], i) => {
+    const det = document.createElement("details");
+    det.dataset.key = k;
+    det.innerHTML = `<summary><span class="day">${fDay.format(day.date)}</span>` +
+      `<span class="meta">${day.items.length} command${day.items.length === 1 ? "" : "s"}</span></summary>`;
+    det.open = keepOpen ? keepOpen.has(k) : i === 0;
+    for (const [d, source, who, result, code, name] of day.items) {
+      const el = document.createElement("div");
+      el.className = "cmd";
+      // Names come from rpt.conf and codes off the air, so never as HTML
+      const add = (tag, cls, text) => el.append(Object.assign(document.createElement(tag), { className: cls, textContent: text }));
+      add("span", "time", fTime.format(d));
+      add("span", "", name || code);
+      add("span", result ? "who no" : "who", result === "unknown" ? "" : result || who);
+      add("small", "", `${code} · ${SOURCE[source] || source.replace(/^link /, "from node ").replace(/^phone /, "by phone, node ")}`);
+      det.append(el);
+    }
+    list.append(det);
+  });
+}
+
+function show(view) {
+  S.view = view;
+  audio.pause(); S.row = null;
+  $("vrec").setAttribute("aria-pressed", view === "rec");
+  $("vcmd").setAttribute("aria-pressed", view === "cmd");
+  $("ropts").hidden = view === "cmd";
+  $("copts").hidden = view !== "cmd";
+  if (S.data) render();
+}
+
 function render(keepOpen) {
   const list = $("list");
   const nodes = S.data.nodes;
   if (!Object.keys(nodes).length) { list.innerHTML = '<p class="note">No recordings.</p>'; return; }
   if (!nodes[S.node]) S.node = nodes[S.data.home] ? S.data.home : Object.keys(nodes)[0];
+  if (S.view === "cmd") return commands(keepOpen);
   tabs();
+  const marked = new Set(S.priv && S.priv.marked[S.node]);
   if (!nodes[S.node].length) {
     list.innerHTML = `<p class="note">No recordings from node ${S.node} on this hub yet.<br>` +
-      `Linked nodes upload their recordings here once a night.</p>`;
+      `Linked nodes upload their recordings here every 10 minutes.</p>`;
     return;
   }
 
   // Days newest first; recordings within a day in the order they happened
   const days = new Map();
   for (const [name, secs, start, pkts = [], flat = []] of nodes[S.node]) {
+    if (S.priv && S.mk && !marked.has(name)) continue;
     // Kerchunks are short, so that filter goes before the length one
     if ((secs < S.min && !S.ker) || (S.pkt && !pkts.length)) continue;
     const evs = [];
@@ -193,7 +277,7 @@ function render(keepOpen) {
     if (!d) continue;
     const k = dayKey(d);
     if (!days.has(k)) days.set(k, { date: d, items: [] });
-    days.get(k).items.push({ name, secs, d, pkts, evs });
+    days.get(k).items.push({ name, secs, d, pkts, evs, keep: marked.has(name) });
   }
   const open = keepOpen || new Set();
   list.innerHTML = "";
@@ -228,6 +312,7 @@ function row(it) {
     `<span class="time">${t}</span><span class="dur">${it.secs.toFixed(1)} s</span>` +
     `<a class="dl" href="${el.dataset.src}" download title="Download">${ICON.down}</a><span class="prog"></span>`;
   el.querySelector(".play").onclick = () => toggle(el);
+  if (S.priv) el.querySelector(".time").append(star(it));
   if (it.evs.length) el.querySelector(".prog").before(events(el, it.evs));
   for (const [raw, ...meaning] of it.pkts) {
     const p = document.createElement("span");
@@ -237,6 +322,32 @@ function row(it) {
     el.querySelector(".prog").before(p);
   }
   return el;
+}
+
+function star(it) {
+  const b = document.createElement("button"), node = S.node;
+  b.className = "star";
+  const draw = () => {
+    b.textContent = it.keep ? "★" : "☆";
+    b.setAttribute("aria-pressed", it.keep);
+    b.title = it.keep ? "Kept; click to let it be deleted with the others" : "Keep this recording";
+    b.setAttribute("aria-label", "Keep this recording");
+  };
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const r = await fetch(PRIVATE, { method: "POST", headers: { "X-Recordings": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ node, file: it.name, keep: !it.keep }) });
+      if (!r.ok) throw new Error(r.status);
+      it.keep = !it.keep;
+      const files = S.priv.marked[node] = (S.priv.marked[node] || []).filter(f => f !== it.name);
+      if (it.keep) files.push(it.name);
+      draw();
+    } catch { b.textContent = "not saved"; setTimeout(draw, 2500); }
+    b.disabled = false;
+  };
+  draw();
+  return b;
 }
 
 function isKer(e) { return e.text.startsWith("kerchunking"); }
@@ -318,16 +429,27 @@ audio.addEventListener("ended", () => {
 function footer() {
   const u = S.data.updated ? fStamp.format(new Date(S.data.updated * 1000)) : "unknown";
   $("foot").textContent = `List updated ${u} · times shown in ${tz}`;
+  const a = $("sign");
+  a.hidden = !S.data.signin;
+  a.textContent = S.priv ? "Sign out" : "Sign in";
+  a.href = S.priv ? "#" : "https://" + location.hostname + PRIVATE + "?signin" + location.hash;
+  a.onclick = S.priv ? e => { e.preventDefault(); store.set("signed", "0"); location.reload(); } : null;
 }
 
 async function refresh() {
   try {
     const d = await load();
-    if (S.data && d.updated === S.data.updated) return;
+    const p = await loadPrivate().catch(() => S.priv);
+    if (S.data && d.updated === S.data.updated && JSON.stringify(p) === S.seen) return;
     // Don't pull the list out from under something that is playing
     if (S.data && S.row && !audio.paused) return;
     const open = S.data ? new Set([...document.querySelectorAll("details[open]")].map(x => x.dataset.key)) : null;
     S.data = d;
+    S.priv = p;
+    S.seen = JSON.stringify(p);
+    for (const n in p ? p.kept : {}) if (d.nodes[n]) d.nodes[n] = p.kept[n].concat(d.nodes[n]);
+    $("vcmd").hidden = $("mkl").hidden = !p;
+    if (!p && S.view === "cmd") show("rec");
     S.row = null;
     render(open);
     footer();
@@ -342,6 +464,12 @@ $("rx").checked = S.rx;
 $("rx").onchange = e => { S.rx = e.target.checked; store.set("rx", S.rx ? "1" : "0"); audio.pause(); S.row = null; render(); };
 $("ker").checked = S.ker;
 $("ker").onchange = e => { S.ker = e.target.checked; store.set("ker", S.ker ? "1" : "0"); audio.pause(); S.row = null; render(); };
+$("mk").checked = S.mk;
+$("mk").onchange = e => { S.mk = e.target.checked; store.set("mk", S.mk ? "1" : "0"); audio.pause(); S.row = null; render(); };
+$("autoc").checked = S.autoc;
+$("autoc").onchange = e => { S.autoc = e.target.checked; store.set("autoc", S.autoc ? "1" : "0"); render(); };
+$("vrec").onclick = () => show("rec");
+$("vcmd").onclick = () => show("cmd");
 $("pkt").checked = S.pkt;
 $("pkt").onchange = e => { S.pkt = e.target.checked; store.set("pkt", S.pkt ? "1" : "0"); audio.pause(); S.row = null; render(); };
 $("auto").checked = S.auto;

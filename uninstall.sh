@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -115,7 +115,7 @@ remove_crontab() {
         local temp_cron
         temp_cron=$(mktemp)
 
-        crontab -u asterisk -l 2>/dev/null | grep -v "app_rpt__ultra" | grep -v "/opt/app_rpt/bin/" > "$temp_cron" || true
+        crontab -u asterisk -l 2>/dev/null | grep -vE 'app_rpt__ultra|/opt/app_rpt/bin/|^# =+$' | sed '/./,$!d' > "$temp_cron" || true
 
         if [[ -s "$temp_cron" ]]; then
             crontab -u asterisk "$temp_cron"
@@ -128,6 +128,34 @@ remove_crontab() {
         rm -f "$temp_cron"
     else
         log_info "No crontab found for asterisk user"
+    fi
+}
+
+remove_system_files() {
+    log_info "Removing the kerchunkd service, log rotation, sudo access and recordings page settings..."
+
+    systemctl disable --now kerchunkd &>/dev/null || true
+    rm -f /etc/systemd/system/kerchunkd.service
+    systemctl daemon-reload &>/dev/null || true
+    rm -f /etc/logrotate.d/app_rpt__ultra /etc/sudoers.d/app_rpt_ultra
+
+    # The marks in /var/lib/app_rpt__ultra and the passwords are left
+    if [[ -e /etc/apache2/conf-available/app_rpt__ultra-recordings-private.conf ]]; then
+        a2disconf -q app_rpt__ultra-recordings-private &>/dev/null || true
+        rm -f /etc/apache2/conf-available/app_rpt__ultra-recordings-private.conf
+    fi
+    if [[ -e /etc/apache2/conf-available/app_rpt__ultra-recordings.conf ]]; then
+        a2disconf -q app_rpt__ultra-recordings &>/dev/null || true
+        rm -f /etc/apache2/conf-available/app_rpt__ultra-recordings.conf
+        systemctl reload apache2 &>/dev/null || true
+    fi
+
+    # The "rp" sounds are going away; without this, Asterisk plays nothing
+    if [[ -f /etc/asterisk/asterisk.conf ]]; then
+        sed -i 's/^defaultlanguage = rp$/defaultlanguage = en/' /etc/asterisk/asterisk.conf
+    fi
+    if [[ -f /etc/asterisk/chan_dahdi.conf ]]; then
+        sed -i 's/^language=rp$/language=en/' /etc/asterisk/chan_dahdi.conf
     fi
 }
 
@@ -201,7 +229,7 @@ remove_asterisk_configs() {
         if confirm "Remove /etc/asterisk/custom/extensions.conf?"; then
             rm -f "/etc/asterisk/custom/extensions.conf"
             log_info "Removed: /etc/asterisk/custom/extensions.conf"
-            ((configs_removed++))
+            configs_removed=$((configs_removed + 1))
         fi
     fi
 
@@ -231,7 +259,8 @@ print_summary() {
     echo ""
     log_info "The following actions were performed:"
     echo "  - Removed crontab entries for asterisk user"
-    echo "  - Removed sound directory symlinks"
+    echo "  - Removed the kerchunkd service, log rotation and sudo access"
+    echo "  - Removed sound directory symlinks and set Asterisk's language back to en"
     echo "  - Removed installation directory ($INSTALL_DIR)"
 
     if [[ "$KEEP_RECORDINGS" == "true" ]]; then
@@ -280,6 +309,7 @@ main() {
     echo ""
 
     remove_crontab
+    remove_system_files
     remove_sound_directories
     remove_install_dir
     remove_recordings

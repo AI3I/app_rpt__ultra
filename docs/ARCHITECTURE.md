@@ -335,6 +335,7 @@ pulls from its hub (`FETCHPOINT`):
 | `backups/<node>/manager.conf` | `/etc/asterisk/manager.conf` | Applied only when the hub copy changes |
 | `backups/<node>/extensions.conf` | `/etc/asterisk/custom/extensions.conf` | Applied only when the hub copy changes |
 | `backups/<node>/allmon3.ini` | `/etc/allmon3/allmon3.ini` | Applied only when changed (if allmon3 is installed) |
+| `backups/<node>/web.ini` | `/etc/allmon3/web.ini` | The same, if the hub has one; the node's own is kept once as `web.ini.before-hub` |
 | `/opt/app_rpt/bin/`, `/opt/app_rpt/util/` | same paths | Mirrored |
 | `/opt/app_rpt/sounds/rpt/` (incl. `nodenames/`) | same path | Mirrored |
 | `backups/<node>/sounds/ids/` | `/opt/app_rpt/sounds/ids/` | Copied, never mirrored (an empty hub copy can't wipe a node's IDs) |

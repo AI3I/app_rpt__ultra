@@ -180,9 +180,11 @@ The uninstaller will:
 - Remove all installed files from `/opt/app_rpt/`
 - Remove crontab entries for `asterisk` user
 - Remove sound file symlinks
-- Remove sudoers configuration
-- Optionally remove `asterisk` user group memberships
-- Clean up *Asterisk* configuration modifications
+- Remove the `kerchunkd` service, log rotation, sudoers and recordings page configuration
+- Set *Asterisk*'s language back to `en`
+- Offer to remove recordings and `/etc/asterisk/custom/extensions.conf`
+
+It leaves `/etc/asterisk/rpt.conf`, the `asterisk` user's groups and any packages that were installed.
 
 > [!WARNING]
 > This will permanently delete your installation. Make sure to backup any custom sounds or configurations you want to keep!

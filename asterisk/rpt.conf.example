@@ -1,3 +1,6 @@
+[general]
+node_lookup_method=dns
+
 [%MYNODE%]
 ;
 ; Contexts (DO NOT EDIT!)
@@ -16,14 +19,12 @@ phone_functions=phone-functions
 ;
 ; Configuration Settings
 ;
-node_lookup_method=dns
 statpost_url=http://stats.allstarlink.org/uhandler
 callerid="%MYCALL%"<%MYNODE%>
 idrecording=voice_id
 idtalkover=|i%MYCALL%
 accountcode=RADIO
 rxchannel=dahdi/pseudo
-rx_cosflap=20
 duplex=2
 beaconing=0
 parrot=0
@@ -43,8 +44,10 @@ politeid=60000
 tailmessagelist=tail_message
 tailmessagetime=480000
 tailsquashedtime=120000
-rx_timeout=180000
-tx_timeout=900000
+totime=180000
+time_out_reset_unkey_interval=0
+first_keyup_min_time=0
+first_keyup_inactivity_time=0
 lnkactenable=0
 lnkactmacro=*64
 lnkacttime=1800
@@ -56,14 +59,12 @@ echolinkdefault=1
 echolinkdynamic=0
 erxgain=-3
 etxgain=0
-irxgain=0
-itxgain=0
-irlpann=0
 litzchar=0
 litztime=3000
-litzcmd=*C2009#
+litzcmd=*C910#
+rptinacttime=1800
+rptinactmacro=*C913#
 startup_macro=*501000
-startup_macro_delay=5
 archivedir=/opt/asterisk
 archiveformat=wav
 
@@ -138,7 +139,7 @@ archiveformat=wav
 6=rptena,totena,apena,lnkdis,skena,ufena,atdis,noice,slpds                                ; Linking Disabled, Incoming Connections Disabled
 7=rptena,totena,apena,lnkena,skdis,ufena,atdis,noicd,slpds                                ; Scheduler Disabled
 8=rptena,totena,apdis,lnkena,skena,ufena,atdis,noicd,slpds                                ; Autopatch Disabled, All User Functions & Features Disabled
-9=rptdis,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds                                ; Secure Operations
+9=rptena,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds                                ; Secure Operations
 
 [txlimits]
 E=0.1357-0.1378,0.472-0.479,1.800-2.000,3.600-4.000,5.3305,5.3465,5.357,5.3715,5.4035,7.125-7.300,14.150-14.300,18.110-18.168,21.200-21.450,24.930-24.990,28.300-29.700,50.100-54.000,144.1-148.000,222.000-225.000,420.000-450.000,902.000-928.000,1240.000-1300.000
@@ -363,6 +364,11 @@ C62=autopatchup,context=linkunkeyct,noct=0,farenddisconnect=1,dialtime=10000,qui
 C63=autopatchup,context=remotect,noct=0,farenddisconnect=1,dialtime=10000,quiet=1         ; Change courtesy tone for 'remotect'
 C70=autopatchup,context=msgwriter,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; Message writer (msgwriter.sh)
 
+CA=auth,a                                                                                 ; Log in as control operator ( *CA + 4-digit user ID + 6-digit code; see authkeeper.sh )
+CB=cmd,sudo /opt/app_rpt/bin/statekeeper.sh normal                                        ; Back to the mode the schedule calls for
+CC=cmd,/opt/app_rpt/bin/authkeeper.sh say                                                 ; Announce whether a control operator is logged in
+CD=auth,l                                                                                 ; Log out
+
 C900=cmd,sudo /opt/app_rpt/bin/statekeeper.sh automatic                                   ; Automatic Operations (Clean Up & Reset)
 C901=cmd,sudo /opt/app_rpt/bin/statekeeper.sh day                                         ; Day Operations
 C902=cmd,sudo /opt/app_rpt/bin/statekeeper.sh night                                       ; Night Operations
@@ -376,6 +382,7 @@ C909=cmd,sudo /opt/app_rpt/bin/statekeeper.sh severeweather                     
 C910=cmd,sudo /opt/app_rpt/bin/statekeeper.sh litzalert                                   ; Long Tone Zero (LiTZ) Alert
 C911=cmd,sudo /opt/app_rpt/bin/statekeeper.sh clock                                       ; Grandfather Clock
 C912=cmd,sudo /opt/app_rpt/bin/statekeeper.sh status                                      ; Announce the operating mode
+C913=cmd,sudo /opt/app_rpt/bin/statekeeper.sh idle                                        ; Leave a forgotten mode (run by rptinactmacro)
 
 C93=autopatchup,context=statuscmds,noct=0,farenddisconnect=1,dialtime=10000,quiet=1       ; status commands
 C94=autopatchup,context=ilinkcmds,noct=0,farenddisconnect=1,dialtime=10000,quiet=1        ; ilink commands

@@ -10,24 +10,29 @@ Operating modes, after the RC-850's macro sets. Each mode is a profile, `lib/sta
 
 The weather alerts are **overlays**: applied on top of the base mode (changing only courtesy tones, tail timing, IDs and alert handling) and removed with `restore` when the alert clears, which returns to whatever mode was in effect, not to automatic. Choosing another mode during an alert keeps the alert on top; `automatic` clears it. Modes are named for what `*C912` says; the earlier names (default, full, standard, daytime, nighttime, tactical, stealth) still work.
 
-An app_rpt reload puts the control state back to 0 and undoes telemetry and scheduler settings, so they're applied after the reload, and `reassert` applies them again after any other reload (_reload_app_rpt_ in _common.sh_, every script that reloads app_rpt, and a boot-time cron job). When _configkeeper.sh_ pulls a new _rpt.conf_ from the hub, `reapply` puts the node's mode back into it. Before a reload, it waits until the node has stopped transmitting, so announcements aren't cut off.
+A change made by hand (Touch-Tones, or running the script) is answered with the mode's announcement. Changes made by the scheduler, the startup macro or a weather alert are silent (the alert itself is still announced). The script tells them apart by whether a `[schedule]` entry for that mode is due that minute, or Asterisk started less than two minutes ago; a script or cron job that wants silence gives a trigger, such as `statekeeper.sh night scheduled`.
+
+app_rpt speaks an acknowledgement for every `cop` command, on the node and on those linked to it, so the control state, scheduler and telemetry settings are written to _rpt.conf_ instead: `telemdefault`, and a generated stanza `[control-states-mode]` whose line 0, the one a reload selects, is the mode's own. Edit `[control-states]`, not the generated copy. `rpt stats` therefore always shows system state 0; use `*C912` or `lib/last_state_<node>` for the mode. `reassert` puts the mode back if _rpt.conf_ doesn't have it (run after reloads and at boot). When _configkeeper.sh_ pulls a new _rpt.conf_ from the hub, `reapply` puts the node's mode back into it. Before a reload, it waits until the node has stopped transmitting, so announcements aren't cut off.
 ```
 statekeeper.sh <mode> [trigger]   change mode (trigger is logged)
 statekeeper.sh restore [trigger]  remove a weather overlay
+statekeeper.sh idle               leave net, command or limited (INACTIVEMODES) for the scheduled
+                                  mode; rptinactmacro runs it (*C913) after rptinacttime seconds
+                                  without anyone keying up
 statekeeper.sh status             say the mode (*C912): "mode net operation"
 statekeeper.sh reassert|reapply   put the current mode back (silent)
 ```
 Changes are logged to `log/state_history.log` as `time, previous, new, trigger, node`, with an overlay shown as `net+weatheralert`.
 |Mode|`*C9..`|Spoken (`*C912`)|Behaviors|
 |-|-|-|-|
-|automatic|00|automatic operation|Formerly standard and default; `*C9..` numbers were renumbered in 2.0.13 (the upgrade moves stock lines, macros and schedules). Normal operation; alerts watched. Choosing it also clears a weather alert (raised again within a minute if still in effect) and resets link settings (foreign link output, EchoLink announcements, link activity timer).|
+|automatic|00|automatic operation|Formerly standard and default; `*C9..` numbers were renumbered in 2.0.13 (the upgrade moves stock lines, macros and schedules). Normal operation; alerts watched. Choosing it also clears a weather alert (raised again within a minute if still in effect) and resets link settings (EchoLink announcements, link activity timer).|
 |day|01|day operation|Formerly daytime. As automatic (scheduled 06:30).|
 |night|02|night operation|Formerly nighttime. Control state `SSNGT` (8: autopatch off) (scheduled 22:30).|
 |net|03|net operation|Time-out timer off (control state 2), special ID, kerchunk off, 1-hour tails, net courtesy tone, alerts ignored.|
 |command|04|command operation|Formerly tactical (still accepted). Scheduler off, special ID, kerchunk off, 1-hour tails, command courtesy tone (`CTTAC`), alerts ignored.|
 |limited|05|limited operation|Drops all links and refuses new ones and incoming connections (control state `SSLIM`, 6); limited courtesy tone (`CTLIM`, Morse L); scheduler off so it holds until changed. Links stay down afterwards until reconnected (`*74` reconnects those that were up).|
 |service|06|service operation|For work at the site or testing: scheduler (control state `SSSVC`, 7), kerchunk monitoring and NWS alerts off, so nothing changes mode underneath you; service courtesy tone (`CTSVC`, Morse T).|
-|secure|07|secure operation|Formerly stealth. Repeater transmitter off (control state 9), no telemetry, voice ID, tails or courtesy tones.|
+|secure|07|secure operation|Formerly stealth. The repeater works but says nothing except its CW ID: no telemetry, voice ID, tails or courtesy tones. Control state 9: no linking, incoming connections, autopatch or scheduler.|
 |weatheralert|08|weather alert|Overlay: weather alert courtesy tone, 5-minute tails; keeps the base mode's control state.|
 |severeweather|09|severe weather alert|Overlay: severe weather courtesy tone, 3-minute tails, special ID, scheduler off, page and alert tone.|
 |litzalert|10||Event, not a mode: LiTZ pages and announcements for control operators.|
@@ -253,10 +258,10 @@ tail -f /opt/app_rpt/log/app_rpt.log | grep -i kerchunk
 The daemon logs all transmissions to `/opt/app_rpt/log/kerchunk_stats.log` in CSV format:
 ```
 Timestamp, Node, Duration, Consecutive_Count, Reminder, Type, State
-2026-01-07 20:00:00, 1999, 0s, 1, no, kerchunk, state_0
-2026-01-07 20:00:03, 1999, 1s, 2, no, kerchunk, state_0
-2026-01-07 20:00:05, 1999, 0s, 3, no, kerchunk, state_0
-2026-01-07 20:00:08, 1999, 0s, 4, no, kerchunk, state_0
+2026-01-07 20:00:00, 1999, 0s, 1, no, kerchunk, state_day
+2026-01-07 20:00:03, 1999, 1s, 2, no, kerchunk, state_day
+2026-01-07 20:00:05, 1999, 0s, 3, no, kerchunk, state_day
+2026-01-07 20:00:08, 1999, 0s, 4, no, kerchunk, state_day
 2026-01-07 20:00:10, 1999, 0s, 4, no-passive, reminder, state_0
 2026-01-07 20:00:30, 1999, 5s, 0, no, normal, state_0
 ```
@@ -385,6 +390,37 @@ ctwriter.sh 12C660A880A150A4096      # over the air: *C6012C660A880A150A4096
 > _ctwriter.sh_ is `*C60` in the shipped _rpt.conf_, so courtesy tones can be written from your radio's keypad: `*C60` + slot + type + value.
 >
 > Every slot from 01 to 95 ships filled, so writing one replaces what is there. The slots in use are the `CT*` settings in _config.ini_ and `unlinkedct`, `linkunkeyct` and `remotect` in _rpt.conf_; upgrades keep the ones you write.
+### auditkeeper.sh
+
+Adds the commands this node was given to `/opt/asterisk/<node>/YYYYMMDD-commands.txt`, from app_rpt's activity log and Asterisk's `messages.log`. `recordkeeper.sh` runs it every minute; children upload the result with their recordings. Each line has the time, the source (`radio`, `link <node>`, `phone <node>`, `schedule`, `startup`, or `macro`, which includes Allmon3), who was logged in, `refused` or `unknown` if it didn't work, the code and its name from `rpt.conf`. A login belongs to the node, so the name is who was logged in, not proof of who keyed the command. Give users a callsign with `authkeeper.sh adduser <ID> <callsign>`; without one they appear as "operator".
+
+### markkeeper.sh
+
+The signed-in side of the recordings page on hubs, run by Apache at `/recordings-private` (HTTPS only). See [Keeping recordings](OPERATIONS.md#keeping-recordings).
+
+### authkeeper.sh
+#### `*CC`; the rest from a root shell only
+Puts control operator commands behind app_rpt's [TOTP authentication](https://allstarlink.github.io/adv-topics/totp-auth/). Off until enabled, on each node separately.
+
+|Command|Does|
+|-|-|
+|`adduser <4-digit ID>`|Adds a user to _/etc/asterisk/rpt_auth.conf_ and shows the secret (and a QR code, if `qrencode` is installed) once|
+|`deluser <ID>`|Removes a user|
+|`enable` / `disable`|Locks or unlocks the commands that start with an `AUTHLOCK` prefix (_config.ini_)|
+|`status`|Shows the locked commands, users and session|
+|`apply`|Locks a replaced _rpt.conf_ again (run by _configkeeper.sh_)|
+|`say`|Says "control operator on" or "off" (`*CC`)|
+
+Notes:
+* A login belongs to the node, not the person: until it ends, anyone commanding that node has the locked commands.
+* Reloading app_rpt ends the login, so every mode change and courtesy tone change does too.
+* A refused login or locked command gets no answer at all.
+* The scheduler and other automatic macros can't log in. While locked, the commands they need get a copy with an `M` in front (`MC901`), run by schedule entries and macros ending in `M` (`9001M`). A keypad has no `M` and `*50` only takes digits. Someone with console access to a linked node could still send one; only the commands your schedule, startup macro and `litzcmd` use have copies.
+* `*500` still runs the startup macro without a login.
+* Edit commands and schedule entries on their `;auth;` lines, then run `authkeeper.sh enable` again.
+
+You can use the same trick yourself for any command you want in macros but not on the air: give it a name in `[functions]` with a letter other than A-D or P, such as `MX1=cmd,...`, and use `*MX1#` in a macro. Schedule entries must start with a number (`9100M`), and the macro needs a name with a letter too, or `*50` can run it.
+
 ### ctkeeper.sh
 #### BY INVOCATION ONLY
 This script lends the ability to select from 95 different courtesy tones to suit your needs.

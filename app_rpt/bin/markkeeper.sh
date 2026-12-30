@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+
+#
+#    app_rpt__ultra :: the ultimate controller experience for app_rpt
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
+#
+#    This program is free software: you can redistribute it and/or modify
+#    it under the terms of the GNU General Public License as published by
+#    the Free Software Foundation, either version 3 of the License, or
+#    (at your option) any later version.
+#
+#    This program is distributed in the hope that it will be useful,
+#    but WITHOUT ANY WARRANTY; without even the implied warranty of
+#    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#    GNU General Public License for more details.
+#
+#    You should have received a copy of the GNU General Public License
+#    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+#
+
+# The signed-in side of the recordings page, run by Apache as a CGI script at
+# /recordings-private on hubs (app_rpt__ultra-recordings-private.conf, which asks for the
+# password).  Nothing here shows on the public page:
+#   GET            the marks, the command log, and the recordings kept past RETENTION
+#                  (the last two from lib/recordings_private.json, recordkeeper.sh)
+#   GET ?signin    tells the page in this browser to ask for the above
+#   POST           {"node": "...", "file": "...", "keep": true|false}: mark a recording
+#                  to keep, or take the mark off
+# datadumper.sh leaves marked recordings alone.  Marks are in $MARKS, which only
+# the web server writes.  Doesn't use common.sh: it runs as www-data.
+
+MARKS=/var/lib/app_rpt__ultra/marked.json
+
+# -c rather than a here-document: stdin is the request
+exec python3 -I -c "$(
+    cat <<'PY'
+import fcntl, json, os, re, sys
+
+marksfile, private, root = sys.argv[1:4]
+
+def reply(body, status="200 OK", kind="application/json"):
+    sys.stdout.write(f"Status: {status}\r\nContent-Type: {kind}; charset=utf-8\r\n"
+                     f"Cache-Control: no-store\r\n\r\n{body}")
+    sys.exit(0)
+
+def load(path):
+    with open(path) as f:
+        return json.load(f)
+
+def marks():
+    # Missing is fine, unreadable isn't: saving over it would lose the marks
+    return load(marksfile) if os.path.exists(marksfile) else {}
+
+if not os.environ.get("REMOTE_USER"):
+    reply('{"error":"not signed in"}', "403 Forbidden")
+
+if os.environ.get("REQUEST_METHOD") == "POST":
+    # Other sites' pages can't set this header, so they can't make marks
+    if os.environ.get("HTTP_X_RECORDINGS") != "1":
+        reply('{"error":"not from the recordings page"}', "403 Forbidden")
+    try:
+        ask = json.loads(sys.stdin.read(min(int(os.environ.get("CONTENT_LENGTH") or 0), 1000)))
+        node, name, keep = ask["node"], ask["file"], ask["keep"]
+        ok = re.fullmatch(r"\d{3,7}", node, re.A) and re.fullmatch(r"\d{14}\w*\.wav", name, re.I | re.A)
+    except (ValueError, KeyError, TypeError):
+        ok = False
+    if not ok or (keep and not os.path.isfile(os.path.join(root, node, name))):
+        reply('{"error":"no such recording"}', "404 Not Found")
+    with open(marksfile + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        have = marks()
+        files = set(have.get(node, []))
+        (files.add if keep else files.discard)(name)
+        have[node] = sorted(files)
+        with open(marksfile + ".tmp", "w") as f:
+            json.dump({k: v for k, v in have.items() if v}, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(marksfile + ".tmp", marksfile)
+    reply("{}")
+
+if os.environ.get("QUERY_STRING") == "signin":
+    reply('<!doctype html><title>Recordings</title><script>'
+          'localStorage.setItem("rec.signed", "1"); location.replace("/recordings/" + location.hash)</script>',
+          kind="text/html")
+
+try:
+    body = load(private)
+except (OSError, ValueError):
+    body = {}       # until recordkeeper.sh has run
+body["marked"] = marks()
+reply(json.dumps(body, separators=(",", ":")))
+PY
+)" "$MARKS" "%%BASEDIR%%/lib/recordings_private.json" /opt/asterisk

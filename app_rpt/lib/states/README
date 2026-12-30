@@ -10,20 +10,30 @@ Choosing another base mode during an overlay keeps the overlay on top.
 
   SAY            what *C912 says for the mode ("mode net operation"): lowercase
                  words from the _male vocabulary, anything else is spelled
-  ANNOUNCE       sound played after the change (empty: none)
-  CONTROLSTATE   app_rpt control state, rpt.conf [control-states] (cop,14)
-  TELEMETRY      1 local telemetry on (cop,33), 0 off (cop,34)
-  SCHEDULER      1 app_rpt scheduler on (cop,15), 0 off (cop,16)
+  ANNOUNCE       sound played after a change by hand (empty: rpt/change_over, or
+                 none with TELEMETRY=0); automatic changes are silent
+  CONTROLSTATE   app_rpt control state, a line of rpt.conf [control-states]
+                 Its autopatch, linking and user function settings are applied
+                 so that control operator commands (*C) still work: calls are
+                 refused and the linking commands taken out of [functions]
+  TELEMETRY      1 local telemetry on, 0 off (telemdefault)
+  SCHEDULER      1 app_rpt scheduler on, 0 off (skena/skdis)
   SEVEREWEATHER  3 watch for NWS alerts, 4 ignore them (overlays: 2 alert, 1 severe)
   SPECIALID      1 special ID, 0 normal IDs (idkeeper.sh)
   KERCHUNK_ENABLE  1 kerchunk monitoring on, 0 off
   ENABLETIME     1 time in the tail rotation, 0 not
   ENABLETEMP     1 temperature in the tail rotation, 0 not
-  VOICEID        1 voice ID (idrecording), 0 none: app_rpt then sends no ID at
-                 all, so only for modes that don't transmit (stealth)
+  VOICEID        1 voice ID (idrecording), 0 CW ID instead (what idtalkover has)
   TAILMESSAGES   1 tail messages on, every TAILTIME ms; 0 off
   COURTESYTONES  1 courtesy tones on, 0 off (nounkeyct)
   UNLINKEDCT LINKUNKEYCT REMOTECT   courtesy tones (ctNN)
   REMOTETX REMOTEMON                remote base tones (|t(...), |m...)
 
-A mode may also define on_enter(), run after the change (pages, tones).
+Optional; without them, rpt.conf keeps its own setting:
+
+  EANNMODE       EchoLink announcements (eannmode)
+  LINKTIMER      1 link activity timer on, 0 off (lnkactenable)
+
+A mode may also define on_enter(), run after the change (pages, tones), also
+for automatic changes.  app_rpt answers cop commands out loud, here and on
+linked nodes.

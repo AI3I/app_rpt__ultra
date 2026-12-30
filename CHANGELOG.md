@@ -4,6 +4,37 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [2.0.17] - 2026-12-30
+
+### Added
+- **Allmon3 menus for child nodes** — `configkeeper.sh` also pulls `backups/<node>/web.ini` from the hub, if there is one. Changes to Allmon3's files no longer reload Asterisk.
+- **Forgotten modes end by themselves** — After 30 minutes without a key-up, net, command and limited operations return to the scheduled mode (`rptinacttime`, `*C913`, `INACTIVEMODES`).
+- **Kerchunk filter settings** — `first_keyup_min_time` and `first_keyup_inactivity_time` are in the `rpt.conf` template, off.
+- **Control operator login** — `*CA` + a 4-digit user ID + the 6-digit code from an authenticator app unlocks the `*C0`-`*C9` commands, using app_rpt's TOTP authentication. `*CC` says whether someone is logged in and `*CD` logs out. It is off until `authkeeper.sh adduser <ID>` and `authkeeper.sh enable` are run on a node, and `disable` undoes it. The scheduler, startup macro and LiTZ command keep working through macro-only commands that can't be keyed on the air. `AUTHLOCK` and `AUTHTIMEOUT` in `config.ini` set what is locked and for how long a login lasts.
+- **Back to normal (`*CB`)** — Returns to the mode the schedule last selected and says which it is. A weather alert stays in place.
+- **Keep a recording** — Sign in on the hub's recordings page and click the star next to a recording: the nightly cleanup leaves it alone. Only signed-in visitors see stars, the "Marked only" filter, or recordings kept past `RETENTION`.
+- **Command log** — `auditkeeper.sh` records the commands each node was given: when, from where, who was logged in, and whether it was refused. Shown to signed-in visitors under Commands on the recordings page. Login codes and dialed numbers are never written.
+- **Allmon3 command menu** — `allmon3/web.ini.example` has the current commands for the Allmon3 web interface, including the control operator login. Menus from before 2.0.13 run the wrong operating modes and need replacing by hand.
+
+### Changed
+- **`qrencode` is installed** — By `install.sh` and `upgrade.sh`, for the QR code `authkeeper.sh adduser` shows.
+- **Automatic mode changes are silent** — Changes made by the scheduler, at startup or for a weather alert no longer play "change over"; the alert itself is still announced. A mode chosen by hand still gets an answer, now including `*C908`. `state_history.log` records which it was (`scheduled`, `startup`, `manual`).
+
+### Fixed
+- **Long Tone Zero (LiTZ) changed the mode instead of paging** — `litzcmd` still ran `*C909`, which v2.0.13 made severe weather operations. It runs `*C910` again; `upgrade.sh` corrects `rpt.conf` and the hub's copies.
+- **Control operator commands failed in some modes** — Night, limited and secure operations switched off app_rpt's autopatch or linking, which also silently stopped `*C60`-`*C63`, `*C70`, `*C93`-`*C98`, emergency autodials (`*9`), mail and messages. Every `*C` command and `*9` now works in every mode; `*A`, `*60` and the linking commands are still off where the mode says so. Limited operations also couldn't disconnect the links as it should.
+- **Codes with letters from Allmon3** — Allmon3 sends them in lower case: `*AA` (redial) did nothing.
+- **The time-out timer setting did nothing** — `tx_timeout` and `rx_timeout` aren't app_rpt settings; nodes ran on its 3-minute default. `rpt.conf` now sets `totime=180000`, and other settings app_rpt never read are gone.
+- **Severe weather alerts loosened the mode underneath** — They brought their own control state, which reopened linking in limited operations and the autopatch at night. The mode's own now stays; `SSSWX` is no longer used.
+- **Secure operations turned the transmitter off** — Its control state always said so, but until v2.0.13 the reload that followed undid it. The repeater now stays on and sends only its CW ID. `upgrade.sh` corrects control state 9 in `rpt.conf`. Modes without a voice ID used to send no ID at all.
+- **Mode changes spelled out "S S 0", "S K E N A" and played the function complete tones** — app_rpt acknowledges every `cop` command out loud, and linked nodes repeat it. `statekeeper.sh` now writes the control state, scheduler and telemetry settings to `rpt.conf` (`telemdefault` and a generated `[control-states-mode]` stanza), where a reload picks them up silently. `rpt stats` always shows system state 0 as a result; `kerchunk_stats.log` records the mode's name instead.
+- **`*C9900` stopped Asterisk but never rebooted** — `system.sh` runs as part of the Asterisk service, so stopping Asterisk ended the script before it got to the reboot, leaving the node off the air. `reboot` and `halt` now leave the whole shutdown to systemd.
+- **`repair.sh` checked nothing** — Without `--report` it stopped at its first message. Its installed copy also reported every script as not properly installed, and restored files from a directory without the release in it.
+- **`install.sh` on a plain system** — It didn't install `rsync`, `curl`, `python3` or `wireless-tools`, which scripts and later upgrades need. Running it again overwrote autodial, mailbox, emergency autodial, exemption and mode profile files, and skipped cron jobs added since; it now keeps the files and adds missing jobs.
+- **`uninstall.sh` left parts behind** — It stopped after removing `extensions.conf`, and left the `kerchunkd` service, log rotation, sudo access, recordings page configuration and the `rp` language setting, without which Asterisk has no sounds.
+
+---
+
 ## [2.0.16] - 2026-12-29
 
 ### Changed

@@ -230,6 +230,20 @@ SVWXALERT=tails/severe_weather_alert
 RTWXALERT=tails/weather_alert
 
 # ==============================================================================
+#    Control Operator Login (authkeeper.sh)
+# ==============================================================================
+#
+# Modes the repeater leaves by itself, for the one the schedule calls for, once
+# nobody has used it for rptinacttime seconds (rpt.conf); empty for none
+INACTIVEMODES="net command limited"
+
+# Commands in [functions] that need a login (*CA) once "authkeeper.sh enable"
+# has been run: any that start with one of these.  Don't include CA-CD.
+AUTHLOCK="C0 C1 C2 C3 C4 C5 C6 C7 C8 C9"
+# Seconds without a command until the login ends (30-86400)
+AUTHTIMEOUT=300
+
+# ==============================================================================
 #    Global Variables
 # ==============================================================================
 #

@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -63,6 +63,14 @@ play_and_wait() {
     ast_play "$1"
     sleep $(($(stat -c %s "$1.ulaw") / 8000 + 2))
 }
+
+# The operating mode has the autopatch off (statekeeper.sh).  Emergency
+# autodials (*9) don't come through here, so they always work.
+if [[ "$action" != "say" ]] && grep -q '^; Autopatch off:' "$RPTCONF" 2>/dev/null; then
+    log "Autopatch is off in this operating mode; not dialed"
+    if grep -q '^telemdefault=1' "$RPTCONF"; then "$BINDIR/saymsg.sh" phone patch off; fi
+    exit 1
+fi
 
 if [[ "$action" == "number" ]]; then
     [[ "$slot" =~ ^[0-9A-D]+$ ]] || die "Usage: autodialer.sh number <digits>"

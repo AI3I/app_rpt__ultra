@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -26,6 +26,10 @@
 # started under, so one archive can hold both UTC- and local-named files.
 # Nodes this hub keeps a config for (${BACKUPDIR}/<node>/rpt.conf) that have
 # archiving on are listed even before any of their recordings arrive.
+# What only signed-in visitors get goes in ${BASEDIR}/lib/recordings_private.json
+# (served by markkeeper.sh): each node's command log (auditkeeper.sh), and
+# recordings past RETENTION, which are only still there because they're marked
+# to keep.  recordings.json says nothing about either.
 # Runs every minute from cron.  Only hubs hold an archive worth browsing
 # (children upload theirs every 10 minutes via datadumper.sh), so children exit here.
 # The daily .txt activity logs are never listed, but what they say happened during
@@ -42,6 +46,8 @@
 source "%%BASEDIR%%/bin/common.sh"
 set -euo pipefail
 
+"$BINDIR/auditkeeper.sh" || true # it has logged why
+
 [[ "${FETCHLOCAL:-0}" == "1" ]] && exit 0
 
 if [[ -z "${RECORDDIR:-}" ]] || [[ ! -d "$RECORDDIR" ]]; then
@@ -49,10 +55,11 @@ if [[ -z "${RECORDDIR:-}" ]] || [[ ! -d "$RECORDDIR" ]]; then
     exit 1
 fi
 
-if ! err=$(python3 -I - "$RECORDDIR" "${BACKUPDIR:-}" "${MYNODE:-}" "$BASEDIR/lib/packets.json" "$BASEDIR/lib/renumbered.json" <<'PY' 2>&1
+if ! err=$(python3 -I - "$RECORDDIR" "${BACKUPDIR:-}" "${MYNODE:-}" "$BASEDIR/lib/packets.json" "$BASEDIR/lib/renumbered.json" \
+    "$BASEDIR/lib/recordings_private.json" "${RETENTION:-}" <<'PY' 2>&1
 import bisect, calendar, json, os, re, shutil, struct, subprocess, sys, time
 
-root, backups, home, cachefile, renumfile = sys.argv[1:6]
+root, backups, home, cachefile, renumfile, privatefile, retention = sys.argv[1:8]
 out = os.path.join(root, "recordings.json")
 
 def seconds(path, size):
@@ -314,22 +321,44 @@ if ATEST and (fresh or cache.keys() - seen):
         json.dump({k: v for k, v in cache.items() if k in seen}, f, separators=(",", ":"))
     os.replace(cachefile + ".tmp", cachefile)
 
-nodes = dict(sorted(nodes.items(), key=lambda kv: int(kv[0])))
-body = {"nodes": nodes, "home": home, "labels": list(labels)}
-try:
-    with open(out) as f:
-        old = json.load(f)
-    if all(old.get(k) == v for k, v in body.items()):
-        sys.exit(0)  # unchanged: keep the file (and its "updated" time)
-except (OSError, ValueError):
-    pass
+def write(path, body):
+    """Write body as JSON unless it's what the file has already"""
+    try:
+        with open(path) as f:
+            old = json.load(f)
+        if all(old.get(k) == v for k, v in body.items()):
+            return      # unchanged: keep the file (and its "updated" time)
+    except (OSError, ValueError):
+        pass
+    body["updated"] = int(time.time())
+    with open(path + ".tmp", "w") as f:
+        json.dump(body, f, separators=(",", ":"))
+    os.chmod(path + ".tmp", 0o644)
+    os.replace(path + ".tmp", path)
 
-body["updated"] = int(time.time())
-tmp = out + ".tmp"
-with open(tmp, "w") as f:
-    json.dump(body, f, separators=(",", ":"))
-os.chmod(tmp, 0o644)
-os.replace(tmp, out)
+kept, commands = {}, {}
+expired = time.time() - (int(retention) + 1) * 86400 if retention.isdigit() else 0
+for node in nodes:
+    ndir = os.path.join(root, node)
+    old = [e for e in nodes[node] if e[2] + e[1] < expired]
+    if old:
+        kept[node] = old
+        nodes[node] = [e for e in nodes[node] if e[2] + e[1] >= expired]
+    rows = []
+    for name in sorted(os.listdir(ndir)) if os.path.isdir(ndir) else []:
+        if re.fullmatch(r"\d{8}-commands\.txt", name):
+            with open(os.path.join(ndir, name), errors="replace") as f:
+                for line in f:
+                    cells = line.rstrip("\n").split("\t")
+                    if len(cells) == 6 and cells[0].isdigit():
+                        rows.append([int(cells[0])] + cells[1:])
+    if rows:
+        commands[node] = sorted(rows)[-2000:]
+write(privatefile, {"commands": commands, "kept": kept})
+
+nodes = dict(sorted(nodes.items(), key=lambda kv: int(kv[0])))
+write(out, {"nodes": nodes, "home": home, "labels": list(labels),
+            "signin": os.path.exists("/etc/apache2/conf-enabled/app_rpt__ultra-recordings-private.conf")})
 PY
 ); then
     log_error "recordings.json not rebuilt; the recordings page shows the list as of its last update: ${err//$'\n'/ }"

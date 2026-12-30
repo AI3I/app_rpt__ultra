@@ -44,9 +44,23 @@ Templates use the following placeholders:
 
 AllMon3 is typically installed in `/etc/allmon3/` and is **NOT** part of this repository.
 
+### Command Menu
+
+[allmon3/web.ini.example](allmon3/web.ini.example) is a ready-made menu of the `rpt.conf.example` commands for web administrators: operating modes, control operator login, readbacks, messages, paging tones and system commands. Copy its `[syscmds]` section over the one in `/etc/allmon3/web.ini`, add your own link commands and restart Allmon3.
+
+Each node can have its own menu:
+
+- **On the hub's Allmon3**, `[syscmds]` is for every node and `[syscmds-<node>]` adds commands for one, such as the links it can make.
+- **On a child node's own Allmon3**, put its `web.ini` in the hub's `backups/<node>/`; the child picks it up at the next hourly sync.
+
+A child node's Allmon3 needs its own login before it runs commands: `sudo allmon3-passwd <user>` on that node.
+
+> [!WARNING]
+> A menu entry runs whatever its number does on the node, whatever its label says. The mode numbers changed in v2.0.13 and the installer and upgrade don't touch Allmon3, so a menu from before then runs the wrong modes: its "Weather Operations" (`*C907`) puts the node in secure operations.
+
 ### Message Slot References
 
-If you use AllMon3, update `/etc/allmon3/web.ini` to reference the new slot mappings after upgrading to v2.0.5:
+Message slots moved in v2.0.5:
 
 **Slot Organization:**
 - Slot 00: CW ID trigger

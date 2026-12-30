@@ -141,6 +141,7 @@ exten => _X,1,Set(APNUM=${EXTEN})
  same => n,Goto(autopatch,dial,1)
 exten => _X.,1,Set(APNUM=${EXTEN})
  same => n,Goto(autopatch,dial,1)
+exten => a,1,Goto(A,1) ; as Allmon3 sends it
 exten => A,1,NoOp(Autopatch: redial)
  same => n,Set(APNUM=${DB(autopatch/last)})
  same => n,GotoIf($["${APNUM}" = "" | ${EPOCH} - 0${DB(autopatch/time)} > 600]?none)

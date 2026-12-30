@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -18,7 +18,9 @@
 #    along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 
-set -euo pipefail
+# No -e: a failed check is a result to report, not a reason to stop.  No
+# pipefail: "command | grep -q" then fails at random when grep stops reading.
+set -u
 
 # ==============================================================================
 #    repair.sh - System health check and repair tool for app_rpt__ultra
@@ -30,7 +32,7 @@ set -euo pipefail
 
 # Version information
 readonly SCRIPT_NAME="repair.sh"
-readonly REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # Installation paths
 readonly INSTALL_BASE="/opt/app_rpt"
@@ -39,8 +41,7 @@ readonly CONFIG_FILE="$INSTALL_BASE/config.ini"
 readonly VERSION_FILE="$INSTALL_BASE/VERSION"
 readonly LOG_FILE="/opt/app_rpt/log/app_rpt.log"
 
-# Expected file counts
-readonly EXPECTED_SCRIPTS=22  # Including common.sh
+# Expected number of cron jobs
 readonly EXPECTED_CRON_JOBS=11
 
 # Colors for output
@@ -268,7 +269,7 @@ check_system_basics() {
     fi
 
     # Check required commands
-    local required_cmds=("jq" "rsync" "awk" "sed")
+    local required_cmds=("jq" "rsync" "curl" "python3" "crontab" "awk" "sed")
     local missing_cmds=()
 
     for cmd in "${required_cmds[@]}"; do
@@ -276,9 +277,10 @@ check_system_basics() {
             log_pass "Command '$cmd' found"
         else
             log_fail "Command '$cmd' not found"
-            missing_cmds+=("$cmd")
+            if [[ "$cmd" == crontab ]]; then missing_cmds+=("cron"); else missing_cmds+=("$cmd"); fi
         fi
     done
+    command -v qrencode &>/dev/null || log_info "'qrencode' not found (optional): authkeeper.sh won't show QR codes"
 
     # Check asterisk (optional)
     if command -v asterisk &>/dev/null; then
@@ -466,7 +468,8 @@ check_ownership_permissions() {
         if [[ -d "$dir" ]]; then
             local owner
             owner=$(stat -c '%U:%G' "$dir" 2>/dev/null || echo "unknown")
-            if [[ "$owner" != "asterisk:asterisk" ]]; then
+            # systemd makes /run/asterisk asterisk:root at every start
+            if [[ "$owner" != asterisk:* ]]; then
                 log_warn "Incorrect ownership on $dir: $owner (expected asterisk:asterisk)"
                 ask_repair "Fix ownership on $dir (recursive)" \
                     "chown -R asterisk:asterisk '$dir'"
@@ -533,11 +536,11 @@ check_script_files() {
 
     local expected_scripts=(
         "common.sh" "asterisk.sh" "cmdparser.sh" "configkeeper.sh"
-        "ctkeeper.sh" "ctwriter.sh" "datadumper.sh" "datekeeper.sh"
+        "auditkeeper.sh" "authkeeper.sh" "ctkeeper.sh" "ctwriter.sh" "datadumper.sh" "datekeeper.sh"
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh" "mailkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "demoreader.sh" "remotebase.sh"
         "saymsg.sh" "autodialer.sh" "sigreport.sh"
     )
 
@@ -572,9 +575,10 @@ check_script_files() {
             log_verbose "Ownership correct: $owner"
         fi
 
-        # Check for %%BASEDIR%% placeholder (should be replaced)
-        if grep -q '%%BASEDIR%%' "$script_path" 2>/dev/null; then
-            log_fail "Placeholder not replaced in $script: %%BASEDIR%%"
+        # Check for a placeholder that wasn't replaced (its name is split here so
+        # that installing this script doesn't replace it too)
+        if grep -q '%%BASE''DIR%%' "$script_path" 2>/dev/null; then
+            log_fail "Placeholder not replaced in $script"
             log_info "  This script was not properly installed"
         fi
     done
@@ -601,8 +605,8 @@ check_script_files() {
 
             # Try to find upgrade.sh
             local upgrade_script=""
-            if [[ -f "$INSTALL_BASE/util/upgrade.sh" ]]; then
-                upgrade_script="$INSTALL_BASE/util/upgrade.sh"
+            if [[ -f "$INSTALL_BASE/src/upgrade.sh" ]]; then
+                upgrade_script="$INSTALL_BASE/src/upgrade.sh"
             elif [[ -f "./upgrade.sh" ]]; then
                 upgrade_script="./upgrade.sh"
             fi
@@ -624,7 +628,7 @@ check_script_files() {
     # Check utility scripts
     echo ""
     log_info "Checking utility scripts..."
-    local expected_utils=("install.sh" "upgrade.sh" "repair.sh" "uninstall.sh")
+    local expected_utils=("install.sh" "upgrade.sh" "repair.sh" "uninstall.sh" "migrate-lang.sh")
     local missing_utils=()
 
     for util in "${expected_utils[@]}"; do
@@ -647,9 +651,9 @@ check_script_files() {
         log_info "  These can be restored by running upgrade.sh from the repository"
 
         # Offer to run upgrade.sh if it exists in common locations
-        if [[ -f "$INSTALL_BASE/util/upgrade.sh" ]] && [[ "$AUTO_FIX" == true ]]; then
+        if [[ -f "$INSTALL_BASE/src/upgrade.sh" ]] && [[ "$AUTO_FIX" == true ]]; then
             log_info "Running upgrade.sh to restore utility scripts..."
-            if sudo "$INSTALL_BASE/util/upgrade.sh" --force; then
+            if sudo "$INSTALL_BASE/src/upgrade.sh" --force --auto-yes; then
                 log_fixed "Utility scripts restored via upgrade.sh"
             else
                 log_fail "Failed to restore utility scripts"
@@ -891,8 +895,8 @@ check_cron_jobs() {
     if crontab -u asterisk -l &>/dev/null 2>&1; then
         log_pass "asterisk user has crontab"
         local job_count
-        job_count=$(crontab -u asterisk -l 2>/dev/null | grep -v '^#' | grep -v '^$' | wc -l)
-        log_info "  $job_count cron job(s) configured"
+        job_count=$(crontab -u asterisk -l 2>/dev/null | grep -v '^#' | grep -c "$INSTALL_BASE/bin/")
+        log_info "  $job_count app_rpt__ultra cron job(s) configured"
 
         if [[ $job_count -eq $EXPECTED_CRON_JOBS ]]; then
             log_pass "Expected number of cron jobs ($EXPECTED_CRON_JOBS)"
@@ -944,6 +948,7 @@ rm -f /tmp/crontab.$$"; then
         "datadumper.sh upload"
         "recordkeeper.sh"
         "mailkeeper.sh"
+        "statekeeper.sh reassert"
     )
 
     local crontab_content

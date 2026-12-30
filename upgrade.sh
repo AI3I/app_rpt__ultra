@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -154,7 +154,7 @@ check_prerequisites() {
 
     # Check required commands
     local missing_cmds=()
-    for cmd in jq rsync awk sed grep; do
+    for cmd in jq rsync curl python3 awk sed grep; do
         if ! command -v "$cmd" &>/dev/null; then
             missing_cmds+=("$cmd")
         fi
@@ -719,6 +719,18 @@ migrate_archive_format() {
 # snippet that keeps the .txt activity logs from being served, and the
 # cron jobs that build the page's recordings.json (recordkeeper.sh) and upload a
 # child's recordings to its hub (datadumper.sh upload).
+# Packages features added since the first install use.  Optional: without one,
+# only its feature is missing.
+install_optional_package() {   # command package consequence
+    command -v "$1" &>/dev/null && return 0
+    command -v apt-get &>/dev/null || return 0
+    if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$2" &>/dev/null; then
+        log_info "Installed $2"
+    else
+        log_warn "Could not install $2; $3"
+    fi
+}
+
 install_recordings_page() {
     local cron_line="* * * * *      $INSTALL_BASE/bin/recordkeeper.sh    >/dev/null 2>&1"
     local upload_line="3-59/10 * * * * $INSTALL_BASE/bin/datadumper.sh upload >/dev/null 2>&1"
@@ -735,13 +747,8 @@ install_recordings_page() {
 
     # Hubs only: recordkeeper.sh decodes AFSK packets with Dire Wolf's atest.
     # Only its tools are used; the package leaves its service disabled.
-    if ! grep -q '^FETCHLOCAL=1' "$INSTALL_BASE/config.ini" 2>/dev/null &&
-        ! command -v atest &>/dev/null && command -v apt-get &>/dev/null; then
-        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends direwolf &>/dev/null; then
-            log_info "Dire Wolf installed: packets in recordings are decoded on the recordings page"
-        else
-            log_warn "Could not install direwolf; the recordings page won't show packets"
-        fi
+    if ! grep -q '^FETCHLOCAL=1' "$INSTALL_BASE/config.ini" 2>/dev/null; then
+        install_optional_package atest direwolf "the recordings page won't show packets"
     fi
 
     if [[ -d /etc/apache2/conf-available ]] && [[ -f "$REPO_DIR/app_rpt__ultra-recordings.conf" ]]; then
@@ -775,6 +782,32 @@ install_recordings_page() {
         fi
     fi
     log_success "Recordings page ready"
+}
+
+# Hubs only: the signed-in side of the recordings page (markkeeper.sh).  Nobody
+# can sign in until a password is set with htpasswd.
+install_recordings_private() {
+    local conf=app_rpt__ultra-recordings-private
+    [[ -d /etc/apache2/conf-available && -f "$REPO_DIR/$conf.conf" ]] || return 0
+    ! grep -q '^FETCHLOCAL=1' "$INSTALL_BASE/config.ini" 2>/dev/null || return 0
+    install -d -o www-data -g www-data -m 755 /var/lib/app_rpt__ultra
+    if [[ ! -e /etc/apache2/app_rpt_recordings.htpasswd ]]; then
+        install -o root -g www-data -m 640 /dev/null /etc/apache2/app_rpt_recordings.htpasswd
+    fi
+    sed "s|/opt/app_rpt/|$INSTALL_BASE/|" "$REPO_DIR/$conf.conf" >"/etc/apache2/conf-available/$conf.conf"
+    # A module that runs scripts only works after a full restart, not a reload
+    local how=reload
+    apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
+    a2enmod -q cgid >/dev/null 2>&1 || true
+    a2enconf -q "$conf" >/dev/null 2>&1 || true
+    if apache2ctl configtest >/dev/null 2>&1; then
+        systemctl "$how" apache2 2>/dev/null || true
+        [[ -s /etc/apache2/app_rpt_recordings.htpasswd ]] ||
+            log_info "To sign in on the recordings page, set a password: sudo htpasswd -B /etc/apache2/app_rpt_recordings.htpasswd <name>"
+    else
+        a2disconf -q "$conf" >/dev/null 2>&1 || true
+        log_warn "Apache rejected $conf.conf; left disabled, so nobody can sign in on the recordings page"
+    fi
 }
 
 # Append a block of extensions_custom.conf.example (from the line matching
@@ -818,7 +851,7 @@ add_rpt_functions() {
     done
     for f in "${files[@]}"; do
         [[ -f "$f" ]] || continue
-        if awk -v k="$keys" '/^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && $0 ~ k { found = 1 } END { exit !found }' "$f"; then
+        if awk -v k="$keys" '{ sub(/^;(auth|linksoff|patchoff); /, "") } /^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && $0 ~ k { found = 1 } END { exit !found }' "$f"; then
             grep -q "$mine" "$f" ||
                 log_warn "$f already defines $label keys in [functions]; add them by hand (see docs/OPERATIONS.md)"
             continue
@@ -905,6 +938,35 @@ migrate_autopatch_function() {
     return 0
 }
 
+# Settings app_rpt doesn't read come out of rpt.conf and the hub's copies: the
+# time-out timer is totime, not tx_timeout and rx_timeout, so every node had
+# app_rpt's 3 minutes, which it keeps.  node_lookup_method belongs in [general].
+tidy_rpt_settings() {
+    local f method
+    for f in /etc/asterisk/rpt.conf "$BACKUP_BASE"/*/rpt.conf; do
+        [[ -f "$f" ]] || continue
+        cp "$f" "$f.tidy"
+        if ! grep -qE '^totime[[:space:]]*=' "$f.tidy"; then
+            sed -i -E 's/^tx_timeout[[:space:]]*=.*/totime=180000/' "$f.tidy"
+        fi
+        sed -i -E '/^(tx_timeout|rx_timeout|rx_cosflap|irxgain|itxgain|irlpann|startup_macro_delay)[[:space:]]*=/d' "$f.tidy"
+        method=$(sed -nE 's/^node_lookup_method[[:space:]]*=[[:space:]]*([a-z]+).*/\1/p' "$f.tidy" | head -1)
+        if [[ -n "$method" ]] && ! grep -q '^\[general\]' "$f.tidy"; then
+            sed -i -E '/^node_lookup_method[[:space:]]*=/d' "$f.tidy"
+            { printf '[general]\nnode_lookup_method=%s\n\n' "$method"; cat "$f.tidy"; } >"$f.tidy2" && mv "$f.tidy2" "$f.tidy"
+        fi
+        if grep -qE '^C913=.*statekeeper\.sh idle' "$f.tidy" && ! grep -qE '^;?rptinact(time|macro)' "$f.tidy"; then
+            sed -i '/^litzcmd=/a rptinacttime=1800\nrptinactmacro=*C913#' "$f.tidy"
+        fi
+        if ! cmp -s "$f" "$f.tidy"; then
+            cat "$f.tidy" >"$f" # keeps its owner and mode
+            log_info "Settings tidied: $f"
+        fi
+        rm -f "$f.tidy"
+    done
+    return 0
+}
+
 # Operating modes are numbered automatic *C900, then day, night, net, command,
 # limited, service, secure, the weather alerts, LiTZ, clock and the readback
 # (*C912), and named for what the readback says.  An rpt.conf whose
@@ -938,8 +1000,9 @@ renumber_mode_functions() {
     for f in "${files[@]}"; do
         [[ -f "$f" ]] || continue
         # Already the new layout?
-        if diff -q <(grep -E '^C9[01][0-9]=' "$f" | sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//') \
-            <(sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//' <<<"$ins_fn") &>/dev/null; then
+        # (sorted: authkeeper.sh moves the locked ones to [functions-control])
+        if diff -q <(grep -E '^C9[01][0-9]=' "$f" | sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//' | sort) \
+            <(sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//' <<<"$ins_fn" | sort) &>/dev/null; then
             continue
         fi
         if awk '/^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && /^C9[01][0-9][[:space:]]*=/ && !/statekeeper\.sh/ { bad = 1 } END { exit !bad }' "$f"; then
@@ -1108,6 +1171,8 @@ install_new_features() {
         return 0
     fi
 
+    install_optional_package qrencode qrencode "authkeeper.sh won't show QR codes"
+
     migrate_mailboxes
     mkdir -p "$INSTALL_BASE/lib/say"
 
@@ -1141,11 +1206,16 @@ install_new_features() {
 
     # Operating mode profiles: add any that are missing, never replace one
     # the operator has edited
+    # automatic.conf and README as of 2.0.13-2.0.16
+    local old_profiles="86c01e9a095e7ab77fdfad8c76264f71855eeed133ea3bf2c783a417baef3d4d b0bc2f23d87b3d07fbf752504467c3d360e8336dbe967f2f65be3b983a0fa17b c6898cfa46f134674bf74656b73e7bc4cfd6150c39b5c2aa3412822ca16ca5ce 0f3d7a1ff9f218cd526181db1dbc5fa91173fdad6540e66e76add65782858622 360be0c81a3e693b7b3269b8dd2a5a84136bb0ebc741018e3d74941c814357b3"
     mkdir -p "$INSTALL_BASE/lib/states"
     for s in "$REPO_DIR"/app_rpt/lib/states/*; do
-        [[ -e "$INSTALL_BASE/lib/states/$(basename "$s")" ]] && continue
+        if [[ -e "$INSTALL_BASE/lib/states/$(basename "$s")" ]]; then
+            # Except ones still as an earlier release shipped them
+            [[ " $old_profiles " == *" $(sha256sum "$INSTALL_BASE/lib/states/$(basename "$s")" | cut -d' ' -f1) "* ]] || continue
+        fi
         cp "$s" "$INSTALL_BASE/lib/states/"
-        log_info "Operating mode profile added: lib/states/$(basename "$s")"
+        log_info "Operating mode profile installed: lib/states/$(basename "$s")"
     done
     chown -R asterisk:asterisk "$INSTALL_BASE/lib/states"
 
@@ -1164,9 +1234,33 @@ install_new_features() {
         'context=padtest' "Pad test and signal report (*58, *59)"
     migrate_autopatch_function
     renumber_mode_functions
+    # LiTZ kept its old number when the modes were renumbered (2.0.13): *C909 is
+    # severe weather now.  *C2009, in the shipped example, was never a command.
+    for s in /etc/asterisk/rpt.conf "$BACKUP_BASE"/*/rpt.conf; do
+        grep -qE '^litzcmd=\*C(909|2009)#' "$s" 2>/dev/null && grep -qE '^C910=.*statekeeper\.sh litzalert' "$s" || continue
+        sed -i -E 's/^litzcmd=\*C(909|2009)#/litzcmd=*C910#/' "$s"
+        log_info "Long Tone Zero runs the LiTZ alert again (*C910): $s"
+    done
+    # Secure operations keeps the transmitter on (2.0.17)
+    for s in /etc/asterisk/rpt.conf "$BACKUP_BASE"/*/rpt.conf; do
+        grep -q '^9=rptdis,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds' "$s" 2>/dev/null || continue
+        sed -i 's/^9=rptdis,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds/9=rptena,totena,apdis,lnkdis,skdis,ufdis,atena,noice,slpds/' "$s"
+        log_info "Secure operations no longer turns the transmitter off: $s"
+    done
+    # Allmon3 sends *AA (redial) in lower case
+    for s in /etc/asterisk/custom/extensions.conf "$BACKUP_BASE"/*/extensions.conf; do
+        grep -q '^exten => A,1,NoOp(Autopatch: redial)' "$s" 2>/dev/null && ! grep -q '^exten => a,1,Goto(A,1)' "$s" || continue
+        sed -i 's/^exten => A,1,NoOp(Autopatch: redial)/exten => a,1,Goto(A,1) ; as Allmon3 sends it\n&/' "$s"
+        log_info "Redial works from Allmon3: $s"
+    done
     drop_stock_remote_functions
+    add_rpt_functions '^C913[[:space:]]*=' '^C913=' '^C912[[:space:]]*=' \
+        'statekeeper.sh idle' "Leave a forgotten mode (*C913)"
+    tidy_rpt_settings
     add_rpt_functions '^B' '^B=autopatchup,context=remotebase' '^D[[:space:]]*=' \
         'context=remotebase' "Remote base (*B)"
+    add_rpt_functions '^C[A-D][[:space:]]*=' '^C[A-D]=' '^C70[[:space:]]*=' \
+        'authkeeper.sh say' "Control operator login and back to normal (*CA-*CD)"
     log_success "Mailboxes, demonstration messages, readbacks, pad test, signal report, autodial, autopatch readback and remote base commands ready"
     return 0
 }
@@ -1410,11 +1504,11 @@ validate_installation() {
     log_info "Checking script files..."
     local required_scripts=(
         "common.sh" "asterisk.sh" "cmdparser.sh" "configkeeper.sh"
-        "ctkeeper.sh" "ctwriter.sh" "datadumper.sh" "datekeeper.sh"
+        "auditkeeper.sh" "authkeeper.sh" "ctkeeper.sh" "ctwriter.sh" "datadumper.sh" "datekeeper.sh"
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh" "mailkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "demoreader.sh" "remotebase.sh"
         "saymsg.sh" "autodialer.sh" "sigreport.sh"
     )
 
@@ -1749,6 +1843,7 @@ main() {
     # Step 4.2: Recording format, recordings page and its cron job
     migrate_archive_format
     install_recordings_page
+    [[ "$DRY_RUN" == true ]] || install_recordings_private
     install_new_features
     # Reloads above put app_rpt's control state back to 0; restore the mode's
     if [[ "$DRY_RUN" == false ]] && asterisk -rx "core show version" &>/dev/null; then

@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -90,11 +90,17 @@ pull_config() {
     if [[ "$sum" == "$last" ]]; then
         return 0
     fi
+    # The first time, keep a command menu made on this node
+    if [[ "$name" == web.ini && -z "$last" && -e "$dest" && ! -e "$dest.before-hub" ]]; then
+        sudo cp -p "$dest" "$dest.before-hub"
+    fi
     if sudo rsync -ac "$staged" "$dest"; then
         echo "$sum" | sudo tee "$staged.applied" >/dev/null
         log "Applied updated ${name} from ${FETCHPOINT}"
-        applied=$((applied + 1))
-        [[ "$name" == "allmon3.ini" ]] && allmon_applied=1
+        case "$name" in
+            allmon3.ini | web.ini) allmon_applied=1 ;; # nothing for Asterisk to reload
+            *) applied=$((applied + 1)) ;;
+        esac
     else
         log_error "Failed to install ${name} from ${FETCHPOINT}"
         failures=$((failures + 1))
@@ -148,6 +154,10 @@ pull_config "${BACKUPDIR}/${MYNODE}/manager.conf" /etc/asterisk/manager.conf
 pull_config "${BACKUPDIR}/${MYNODE}/extensions.conf" /etc/asterisk/custom/extensions.conf
 if [[ -d /etc/allmon3 ]]; then
     pull_config "${BACKUPDIR}/${MYNODE}/allmon3.ini" /etc/allmon3/allmon3.ini
+    # The command menu is optional: hubs only have one for a node if somebody made it
+    if sudo $ssh_cmd "$FETCHPOINT" "test -f '${BACKUPDIR}/${MYNODE}/web.ini'" 2>/dev/null; then
+        pull_config "${BACKUPDIR}/${MYNODE}/web.ini" /etc/allmon3/web.ini
+    fi
 fi
 
 # Update scripts from bin directory
@@ -171,6 +181,8 @@ pull_file "${BACKUPDIR}/${MYNODE}/sounds/ids/" "${SNDID}/"
 # the running config matches what is on disk); an hourly reload with nothing
 # new would only disturb a node that is in service.
 if [[ $applied -gt 0 ]]; then
+    # The hub's rpt.conf has the control operator commands unlocked
+    sudo "$BINDIR/authkeeper.sh" apply || log_error "authkeeper.sh apply failed; control operator commands may be unlocked"
     wait_quiet # not in the middle of a transmission
     sudo asterisk -rx "module reload" || log_error "Asterisk module reload failed"
     # The pulled rpt.conf has the hub's settings, not this node's operating
@@ -178,7 +190,7 @@ if [[ $applied -gt 0 ]]; then
     "$BINDIR/statekeeper.sh" reapply || log_error "statekeeper.sh reapply failed; the operating mode may not match rpt.conf"
 fi
 if [[ $allmon_applied -eq 1 ]]; then
-    # restart, not reload: allmon3 only re-reads its node list (allmon3.ini) on start
+    # restart, not reload: allmon3 only reads its node list and command menu on start
     sudo systemctl restart allmon3 || log_error "allmon3 restart failed"
 fi
 

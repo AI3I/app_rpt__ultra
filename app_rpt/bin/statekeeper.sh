@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -25,10 +25,16 @@
 #    are overlays: applied on top of the base mode and removed with
 #    "restore", which returns to the base mode.  See lib/states/README.
 #
-#    An app_rpt reload puts the control state back to 0 and undoes the
-#    cop,33/34 and cop,15/16 settings, so they are applied after the reload,
-#    and "reassert" (run by reload_app_rpt in common.sh and at boot) applies
-#    them again after any other reload.
+#    app_rpt speaks an acknowledgement ("S S 8", "S K E N A", the function
+#    complete tones) for every cop command, on this node and on each one linked
+#    to it.  So a mode's control state, scheduler and telemetry settings are
+#    written to rpt.conf instead, where any reload picks them up silently:
+#    a reload always selects control state 0, so line 0 of a generated copy of
+#    [control-states] holds the mode's.  cop commands are only used where
+#    rpt.conf has no [control-states].
+#
+#    Automatic changes (scheduler, startup macro, weather alerts) are made
+#    without an announcement; a change keyed or run by hand gets one.
 #
 #    USAGE:
 #      statekeeper.sh <mode> [trigger]   Change mode: automatic, day, night,
@@ -36,10 +42,16 @@
 #                                        weatheralert, severeweather
 #                                        (older names default, full, standard, daytime,
 #                                        nighttime, tactical, stealth still work). (trigger is logged: manual,
-#                                        scheduled, nws_alert:..., ...)
+#                                        scheduled, startup, nws_alert:..., ...;
+#                                        worked out if not given.  Anything but
+#                                        manual is silent)
+#      statekeeper.sh normal             Back to the mode the schedule last selected (*CB);
+#                                        a weather overlay stays
+#      statekeeper.sh idle               The same, silently, if a mode in INACTIVEMODES was
+#                                        left on (*C913, run by rptinactmacro)
 #      statekeeper.sh restore [trigger]  Remove a weather overlay, back to the base mode
-#      statekeeper.sh reassert           Apply the current mode's control state,
-#                                        telemetry and scheduler again (silent)
+#      statekeeper.sh reassert           Put the current mode back if rpt.conf
+#                                        doesn't have it (silent)
 #      statekeeper.sh reapply            Apply the whole current mode again, silently
 #                                        (after configkeeper.sh replaces rpt.conf)
 #      statekeeper.sh status             Say the current mode (*C912)
@@ -57,6 +69,11 @@ OVERLAY_FILE="${BASEDIR}/lib/overlay_state_${MYNODE}"  # weather overlay, if any
 KEYS=(SAY ANNOUNCE CONTROLSTATE TELEMETRY SCHEDULER SEVEREWEATHER SPECIALID
     KERCHUNK_ENABLE ENABLETIME ENABLETEMP VOICEID TAILMESSAGES TAILTIME
     COURTESYTONES UNLINKEDCT LINKUNKEYCT REMOTECT REMOTETX REMOTEMON)
+OPTIONAL_KEYS=(EANNMODE LINKTIMER)      # empty: as rpt.conf has it
+
+STARTED=$(date '+%-M %-H %-d %-m %w')   # as in [schedule]; before any waiting
+SAYMODE=""                              # say the new mode instead of "change over"
+MODE_STANZA=control-states-mode         # generated copy of [control-states]
 
 fail() {
     log_error "Operating mode: $*"
@@ -85,7 +102,7 @@ is_overlay() {
 # end up set; the base supplies them all.
 load_mode() {
     local base="$1" overlay="${2:-}" k base_say
-    unset "${KEYS[@]}" OVERLAY
+    unset "${KEYS[@]}" "${OPTIONAL_KEYS[@]}" OVERLAY
     unset -f on_enter
     [[ -f "$STATES/$base.conf" ]] || fail "no profile $STATES/$base.conf"
     is_overlay "$base" && fail "$base is a weather overlay, not a base mode"
@@ -121,12 +138,114 @@ switch_rpt() {
     fi
 }
 
+# Set an rpt.conf line for this mode only, keeping its normal value in a
+# comment on the line; an empty value puts the normal one back.
+override_rpt() {
+    sed -i -E "s/^$1=[^;]*; normally (.*)$/$1=\1/" "$RPTCONF"
+    if [[ -n "$2" ]]; then
+        sed -i -E "s/^$1=(.*)$/$1=$(escape_sed_replacement "$2") ; normally \1/" "$RPTCONF"
+    fi
+}
+
+# The settings in stanza [$1] of rpt.conf, without comments
+stanza() {
+    awk -v want="[$1]" '
+        /^\[/ { on = (index($0, want) == 1); next }
+        on { sub(/[ \t]*;.*/, ""); if (/=/) print }' "$RPTCONF"
+}
+
+# The name the node's stanza gives for a stanza of kind $1 (scheduler, macro, ...)
+stanza_name() {
+    local name
+    name=$(sed -nE "s/^$1[[:space:]]*=[[:space:]]*([^;[:space:]]+).*/\1/p" "$RPTCONF" | head -1)
+    echo "${name:-$1}"
+}
+
+# [control-states-mode] for this mode: the lines of [control-states], with
+# line 0 being the mode's own control state and scheduler setting.  Fails if
+# there is no such control state to copy.
+#
+# Control operator commands (*C) have to work in every mode, but app_rpt's own
+# switches stop them too: with the autopatch off, everything that runs through
+# autopatchup (*C60, *C70, *C93-*C98, and *9, mail, messages); with linking
+# off, every ilink command (*C94); with user functions off, *C93.  So line 0
+# leaves those on.  Instead autodialer.sh refuses calls while PATCH_OFF is in
+# the stanza, and block_functions takes the linking commands, and any that dial
+# through [pbx] without autodialer.sh, out of [functions].
+PATCH_OFF="; Autopatch off: calls are refused by autodialer.sh"
+LINKS_OFF="; Linking off: the ilink commands that connect are commented out (;linksoff;)"
+mode_stanza() {
+    local states line
+    states=$(stanza control-states)
+    line=$(sed -nE "s/^$CONTROLSTATE[[:space:]]*=[[:space:]]*(.*)$/\1/p" <<<"$states" | head -1)
+    [[ -n "$line" ]] || return 1
+    echo "[$MODE_STANZA]"
+    echo "; Written by statekeeper.sh for each mode; edit [control-states] instead"
+    if [[ ",$line," == *,apdis,* ]]; then echo "$PATCH_OFF"; fi
+    if [[ ",$line," == *,lnkdis,* ]]; then echo "$LINKS_OFF"; fi
+    line=$(sed -E 's/(^|,)sk(ena|dis)//g; s/^,//; s/apdis/apena/; s/lnkdis/lnkena/; s/ufdis/ufena/' <<<"$line")
+    if [[ "$SCHEDULER" == "1" ]]; then echo "0=$line,skena"; else echo "0=$line,skdis"; fi
+    grep -vE '^0[[:space:]]*=' <<<"$states" || true
+}
+
+# Whether rpt.conf holds this mode's control state, scheduler and telemetry
+in_rpt() {
+    local want have
+    want=$(mode_stanza) || return 1
+    have=$(awk -v want="[$MODE_STANZA]" '/^\[/ { on = ($0 == want) } on && NF' "$RPTCONF")
+    [[ "$have" == "$want" ]] &&
+        grep -qE "^controlstates=$MODE_STANZA[[:space:]]*$" "$RPTCONF" &&
+        grep -qE "^telemdefault=$TELEMETRY[[:space:]]*$" "$RPTCONF"
+}
+
+write_control_state() {
+    local new tmp
+    new=$(mode_stanza) || return 0
+    grep -q '^controlstates=' "$RPTCONF" && grep -q '^telemdefault=' "$RPTCONF" || return 0
+    tmp=$(mktemp)
+    {
+        awk -v want="[$MODE_STANZA]" '
+            /^\[/ { off = ($0 == want) }
+            off { next }
+            /^[ \t]*$/ { blank = blank "\n"; next }
+            { printf "%s%s\n", blank, $0; blank = "" }' "$RPTCONF"
+        printf '\n%s\n' "$new"
+    } >"$tmp"
+    # Written in place, so the file keeps its owner and mode
+    if [[ -s "$tmp" ]]; then cat "$tmp" >"$RPTCONF"; fi
+    rm -f "$tmp"
+    set_rpt controlstates "$MODE_STANZA"
+    set_rpt telemdefault "$TELEMETRY"
+    block_functions
+}
+
+# With linking off, comment out the numbered functions that connect links or
+# command other nodes; disconnecting and status still work.  With the autopatch
+# off, the ones that dial directly.  Otherwise put them back.
+block_functions() {
+    sed -i -E 's/^;(linksoff|patchoff); //' "$RPTCONF"
+    if grep -qxF "$PATCH_OFF" "$RPTCONF"; then
+        sed -i -E 's/^[0-9A-D]+[[:space:]]*=[[:space:]]*autopatchup,([^;]*,)?context=pbx([^a-zA-Z0-9_-]|$)/;patchoff; &/' "$RPTCONF"
+    fi
+    if grep -qxF "$LINKS_OFF" "$RPTCONF"; then
+        sed -i -E 's/^[0-9]+[[:space:]]*=[[:space:]]*ilink,(2|3|4|8|12|13|16|18)([^0-9]|$)/;linksoff; &/' "$RPTCONF"
+    fi
+}
+
 write_files() {
-    local k
+    local k cw
     for k in SCHEDULER SEVEREWEATHER SPECIALID KERCHUNK_ENABLE ENABLETIME ENABLETEMP; do
         set_config "$k" "${!k}"
     done
-    switch_rpt idrecording "$VOICEID"
+    # Without idrecording app_rpt sends no ID at all, so a mode with no voice ID
+    # gets the CW one; if there is none to use, the voice ID stays
+    cw=""
+    if [[ "$VOICEID" != "1" ]]; then
+        cw=$(sed -nE 's/^idtalkover[[:space:]]*=[[:space:]]*(\|i[^;[:space:]]+).*/\1/p' "$RPTCONF" | head -1)
+        [[ -n "$cw" ]] || log_error "No CW ID (idtalkover=|i...) in $RPTCONF; this mode keeps the voice ID"
+    fi
+    switch_rpt idrecording 1
+    override_rpt idrecording "$cw"
     switch_rpt tailmessagelist "$TAILMESSAGES"
     if [[ "$TAILMESSAGES" == "1" ]]; then
         set_rpt tailmessagetime "$TAILTIME"
@@ -139,10 +258,15 @@ write_files() {
     set_rpt remotect "$REMOTECT"
     set_rpt remotetx "$REMOTETX"
     set_rpt remotemon "$REMOTEMON"
+    override_rpt eannmode "${EANNMODE:-}"
+    override_rpt lnkactenable "${LINKTIMER:-}"
+    write_control_state
 }
 
-# What a reload undoes: control state, telemetry, scheduler.
+# Only where rpt.conf can't hold them: control state, telemetry and scheduler
+# as cop commands, which app_rpt acknowledges out loud.
 apply_runtime() {
+    in_rpt && return 0
     ast_cmd "rpt cmd $MYNODE cop 14 $CONTROLSTATE" >/dev/null
     ast_cmd "rpt cmd $MYNODE cop $((TELEMETRY == 1 ? 33 : 34)) $MYNODE" >/dev/null
     ast_cmd "rpt cmd $MYNODE cop $((SCHEDULER == 1 ? 15 : 16)) $MYNODE" >/dev/null
@@ -161,6 +285,101 @@ current_base() {
     echo "$b"
 }
 current_overlay() { cat "$OVERLAY_FILE" 2>/dev/null || true; }
+
+# The [schedule] entries that select a mode, as "min hour day month weekday mode"
+schedule_modes() {
+    local codes entry when macros text i m h dom mon dow name code
+    codes=$(stanza "$(stanza_name functions)" | while IFS='=' read -r entry text; do
+        [[ "$text" =~ statekeeper\.sh[[:space:]]+([a-z]+) ]] || continue
+        echo "${entry// /} $(mode_name "${BASH_REMATCH[1]}")"
+    done)
+    [[ -n "$codes" ]] || return 0
+    macros=$(stanza "$(stanza_name macro)")
+    while IFS='=' read -r entry when; do
+        read -r m h dom mon dow _ <<<"$when" || true
+        [[ "${dow:-}" == 7 ]] && dow=0
+        when=""
+        for i in "${m:-x}" "${h:-x}" "${dom:-x}" "${mon:-x}" "${dow:-x}"; do
+            if [[ "$i" == "*" ]]; then when+="* "; elif [[ "$i" =~ ^[0-9]+$ ]]; then when+="$((10#$i)) "; else when+="x "; fi
+        done
+        entry="${entry// /}"
+        # The macro, and macros it calls (*50<macro>)
+        text=""
+        for i in 1 2 3; do
+            m=$(sed -nE "s/^$entry[[:space:]]*=[[:space:]]*(.*)$/\1/p" <<<"$macros" | head -1)
+            text+=" $m"
+            [[ "$m" =~ \*50([0-9]+) ]] || break
+            entry="${BASH_REMATCH[1]}"
+        done
+        while read -r code name; do
+            [[ "$text" == *"*$code#"* ]] && echo "$when$name"
+        done <<<"$codes"
+    done < <(stanza "$(stanza_name scheduler)")
+    return 0
+}
+
+# Whether a [schedule] entry due this minute selects mode $1
+scheduled_now() {
+    local when
+    while read -r when; do
+        [[ "${when##* }" == "$1" ]] && due "$when" && return 0
+    done < <(schedule_modes)
+    return 1
+}
+
+# The base mode the schedule last selected before now, however long ago up to
+# a year; automatic if it selects none
+scheduled_mode() {
+    local entries back day m h dom mon dow name min hour best=-1 mode="" t
+    entries=$(schedule_modes | while read -r m h dom mon dow name; do
+        [[ "$m $h $dom $mon $dow" == *x* ]] || is_overlay "$name" || [[ ! -f "$STATES/$name.conf" ]] ||
+            echo "$m $h $dom $mon $dow $name"
+    done)
+    read -r min hour _ <<<"$STARTED"
+    for ((back = 0; back <= 366 && best < 0; back++)); do
+        [[ -n "$entries" ]] || break
+        day=$(date -d "12:00 today - $back days" '+%-d %-m %w')
+        while read -r m h dom mon dow name; do
+            [[ "$dom" == "*" || "$dom" == "${day%% *}" ]] || continue
+            t="${day#* }"
+            [[ "$mon" == "*" || "$mon" == "${t% *}" ]] || continue
+            [[ "$dow" == "*" || "$dow" == "${t#* }" ]] || continue
+            # Its last time on that day, up to now if that's today
+            if ((back)); then t=1439; else t=$((hour * 60 + min)); fi
+            while ((t >= 0)); do
+                [[ "$h" == "*" || "$h" == $((t / 60)) ]] && [[ "$m" == "*" || "$m" == $((t % 60)) ]] && break
+                t=$((t - 1))
+            done
+            if ((t >= 0 && t >= best)); then best=$t mode="$name"; fi
+        done <<<"$entries"
+    done
+    echo "${mode:-automatic}"
+}
+
+# Whether the time fields "min hour day month weekday" match when we started
+due() {
+    local -a want now
+    local i
+    read -ra want <<<"$1"
+    read -ra now <<<"$STARTED"
+    for i in 0 1 2 3 4; do
+        [[ "${want[i]}" == "*" || "${want[i]}" == "${now[i]}" ]] || return 1
+    done
+}
+
+# What asked for mode $1, when the caller doesn't say.  app_rpt runs the same
+# command for the scheduler, the startup macro and someone's Touch-Tones.
+find_trigger() {
+    local up
+    up=$(asterisk -rx "core show uptime seconds" 2>/dev/null | sed -nE 's/^System uptime: *([0-9]+).*/\1/p') || true
+    if scheduled_now "$1"; then
+        echo scheduled
+    elif [[ "$1" == automatic && -n "$up" ]] && ((up < 120)); then
+        echo startup
+    else
+        echo manual
+    fi
+}
 
 # Apply base $1 with overlay $2 (may be empty) and record it.
 change_mode() {
@@ -183,7 +402,15 @@ change_mode() {
         chown asterisk:asterisk "$BASE_FILE" "$OVERLAY_FILE" "$LAST_STATE_FILE" "$STATE_HISTORY_LOG" 2>/dev/null || true
     fi
     log "Operating mode: $new ($trigger)"
-    [[ -n "$ANNOUNCE" ]] && ast_play "$ANNOUNCE"
+    if [[ "$trigger" == manual ]]; then
+        # Every change by hand gets an answer, unless the mode has telemetry off
+        if [[ -n "$SAYMODE" && "$TELEMETRY" == "1" ]]; then
+            ANNOUNCE=""
+            "$BINDIR/saymsg.sh" mode $SAY
+        fi
+        [[ -n "$ANNOUNCE$SAYMODE" || "$TELEMETRY" != "1" ]] || ANNOUNCE=rpt/change_over
+        if [[ -n "$ANNOUNCE" ]]; then ast_play "$ANNOUNCE"; fi
+    fi
     if declare -F on_enter >/dev/null; then
         on_enter
     fi
@@ -191,7 +418,7 @@ change_mode() {
 }
 
 mode="${1:-}"
-trigger="${2:-manual}"
+trigger="${2:-}"
 mode=$(mode_name "$mode")
 [[ -n "$mode" ]] || fail "no mode given (modes: $(cd "$STATES" && ls -- *.conf | sed 's/\.conf$//' | tr '\n' ' '))"
 
@@ -215,6 +442,21 @@ clock) # Grandfather Clock
     ;;
 esac
 
+# Nobody has used the repeater for rptinacttime seconds
+if [[ "$mode" == idle ]]; then
+    [[ " ${INACTIVEMODES-net command limited} " == *" $(current_base) "* ]] || exit 0
+    [[ "$(scheduled_mode)" != "$(current_base)" ]] || exit 0
+    mode=normal
+    trigger=inactivity
+fi
+
+if [[ "$mode" == normal ]]; then
+    mode=$(scheduled_mode)
+    trigger="${trigger:-manual}"
+    SAYMODE=1
+fi
+[[ -n "$trigger" || "$mode" =~ ^(reassert|reapply|status)$ ]] || trigger=$(find_trigger "$mode")
+
 # One change at a time (weatheralert.sh runs every minute)
 lock="${BASEDIR}/lib/statekeeper.lock"
 [[ -e "$lock" ]] || { touch "$lock" && chmod 666 "$lock"; } 2>/dev/null || true
@@ -225,7 +467,7 @@ case "$mode" in
 reassert | reapply)
     [[ -d "$STATES" ]] && [[ -f "$BASE_FILE" || -f "$LAST_STATE_FILE" ]] || exit 0
     load_mode "$(current_base)" "$(current_overlay)"
-    if [[ "$mode" == "reapply" ]]; then
+    if [[ "$mode" == "reapply" ]] || ! in_rpt; then
         write_files
         wait_quiet
         ast_cmd "module reload app_rpt.so" >/dev/null
@@ -241,6 +483,7 @@ restore)
     change_mode "$(current_base)" "" "$trigger"
     ;;
 automatic)
+    [[ -z "$SAYMODE" ]] || { change_mode automatic "$(current_overlay)" "$trigger"; exit 0; }
     change_mode automatic "" "$trigger" # also clears a weather overlay
     ;;
 *)

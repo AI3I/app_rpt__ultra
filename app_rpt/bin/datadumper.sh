@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -137,9 +137,25 @@ nightly)
     # Purge recordings after retention period.  -mindepth 2: only the per-node
     # directories age out; the recordings page (index.html, recordings.json) sits
     # at the top of /opt/asterisk and must survive.
-    if ! sudo find /opt/asterisk/ -mindepth 2 -not -empty -type f -mtime +"${RETENTION}" -exec rm {} \; 2>/dev/null; then
-        log_error "Failed to purge old recordings"
+    # Recordings marked to keep on the recordings page (markkeeper.sh) stay.
+    keep=$(mktemp)
+    if sudo python3 -I - /var/lib/app_rpt__ultra/marked.json >"$keep" <<'PY'
+import json, os, sys
+if os.path.exists(sys.argv[1]):
+    with open(sys.argv[1]) as f:
+        for node, names in json.load(f).items():
+            for name in names:
+                print(f"/opt/asterisk/{node}/{name}")
+PY
+    then
+        if ! sudo find /opt/asterisk/ -mindepth 2 -not -empty -type f -mtime +"${RETENTION}" -print0 2>/dev/null |
+            { grep -zvxFf "$keep" || true; } | sudo xargs -0r rm -f --; then
+            log_error "Failed to purge old recordings"
+        fi
+    else
+        log_error "Old recordings not purged: could not read which ones are marked to keep"
     fi
+    rm -f "$keep"
     ;;
 upload) ;;
 *)

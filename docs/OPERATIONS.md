@@ -18,14 +18,49 @@ Here are the most frequently used commands you'll want to memorize or program in
 *C904#  - Command operations (formerly tactical)
 *C905#  - Limited operations (all links dropped, no linking or incoming connections)
 *C906#  - Service operations (scheduler, kerchunk and alerts off while you work)
-*C907#  - Secure operations (transmitter off, silent; formerly stealth)
+*C907#  - Secure operations (silent except the CW ID; no links, autopatch or scheduler; formerly stealth)
 *C908#  - Weather alert (normally set by weatheralert.sh)
 *C909#  - Severe weather alert (normally set by weatheralert.sh)
 *C910#  - LiTZ alert (page control operators)
 *C911#  - Grandfather clock
 *C912#  - Announce the operating mode ("mode net operation")
+*C913#  - Leave a forgotten mode (runs by itself; see below)
 ```
-Each mode is a complete profile in `lib/states/` (see [REFERENCE.md](REFERENCE.md#statekeepersh)), so a mode always comes out the same whichever mode came before it. Weather alerts sit on top of the current mode and return to it when they clear.
+Each mode is a complete profile in `lib/states/` (see [REFERENCE.md](REFERENCE.md#statekeepersh)), so a mode always comes out the same whichever mode came before it. Weather alerts sit on top of the current mode and return to it when they clear. Modes chosen by hand are announced; scheduled changes are silent.
+
+### Forgotten Modes
+
+A node left in net, command or limited operations goes back to the mode the schedule calls for, silently, once nobody has keyed up for 30 minutes (`rptinacttime` in `rpt.conf`, in seconds; 0 turns it off). `INACTIVEMODES` in `config.ini` lists the modes. Service and secure operations stay until changed.
+
+### Kerchunk Filter
+
+With `first_keyup_min_time` (milliseconds) and `first_keyup_inactivity_time` (seconds) set in `rpt.conf`, the first key-up after a quiet spell has to last that long before the transmitter comes on. Both are 0 (off) as shipped; 200 and 180 are a good start.
+
+### Keeping Recordings
+
+Recordings are deleted after `RETENTION` days. To keep one, sign in on the hub's recordings page and click its star; click again to let it go. Nothing is heard on the air, and other visitors can't see what is marked. A recording kept past `RETENTION` leaves the public list, though anyone who already has its address can still open it.
+
+Signing in needs a password, set on the hub:
+
+```bash
+sudo htpasswd -B /etc/apache2/app_rpt_recordings.htpasswd <name>
+```
+
+Then use **Sign in** at the bottom of the page. The **Commands** view, also only for signed-in visitors, lists the commands each node was given.
+
+### Control Operator Login
+```
+*CA + 4-digit ID + 6-digit code   - Log in (function complete tones; a refusal is silent)
+*CB#                              - Back to normal: the mode the schedule calls for now
+*CC#                              - Check: "control operator on" or "off"
+*CD#                              - Log out
+```
+Off as shipped. To put the `*C0`-`*C9` commands behind it, as root on the node:
+```bash
+/opt/app_rpt/bin/authkeeper.sh adduser 1234   # add the secret to an authenticator app
+/opt/app_rpt/bin/authkeeper.sh enable         # "disable" undoes it
+```
+Codes depend on the clock: a node that starts without internet and has no real-time clock refuses every login until its time is right. See [REFERENCE.md](REFERENCE.md#authkeepersh).
 
 ### Message Playback (Slot System)
 ```
@@ -284,9 +319,9 @@ ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh 
 - Tail messages only once an hour
 - Scheduler, kerchunk monitoring and NWS alert handling off
 
-**If complete radio silence is needed (transmitter off):**
+**If the repeater should say nothing but its CW ID, and drop off the network:**
 ```
-*C905#    # Secure operations (formerly stealth)
+*C907#    # Secure operations (formerly stealth)
 ```
 
 **Return to normal:**
@@ -498,8 +533,8 @@ sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh automatic
 **Method 2: Cron job**
 ```bash
 # Add to asterisk user crontab:
-0 7 * * *    /opt/app_rpt/bin/statekeeper.sh day
-0 22 * * *   /opt/app_rpt/bin/statekeeper.sh night
+0 7 * * *    /opt/app_rpt/bin/statekeeper.sh day scheduled
+0 22 * * *   /opt/app_rpt/bin/statekeeper.sh night scheduled
 ```
 
 **Why use scheduler vs. cron?**

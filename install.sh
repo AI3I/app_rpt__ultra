@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -352,47 +352,47 @@ confirm_configuration() {
 install_dependencies() {
     print_step "Installing Dependencies"
 
-    if command -v apt-get &>/dev/null; then
-        # Check and install cron
-        if ! command -v crontab &>/dev/null; then
-            print_info "Installing cron..."
-            apt-get update -qq
-            apt-get install -y -qq cron
-            systemctl enable cron 2>/dev/null || true
-            systemctl start cron 2>/dev/null || true
-            print_success "cron installed and started"
-        else
-            print_success "cron already installed"
-        fi
+    # command:package
+    local required=(crontab:cron jq:jq rsync:rsync curl:curl python3:python3)
+    local optional=(
+        "atest:direwolf:the recordings page won't show packets"
+        "qrencode:qrencode:authkeeper.sh won't show QR codes"
+        "iwconfig:wireless-tools:the wireless readback won't work"
+    )
+    local entry cmd package without missing=()
 
-        # Check and install jq
-        if ! command -v jq &>/dev/null; then
-            print_info "Installing jq..."
-            apt-get update -qq
-            apt-get install -y -qq jq
-            print_success "jq installed"
-        else
-            print_success "jq already installed"
-        fi
+    for entry in "${required[@]}"; do
+        command -v "${entry%%:*}" &>/dev/null || missing+=("${entry#*:}")
+    done
 
-        # Dire Wolf's atest decodes packets for the recordings page (optional;
-        # the package leaves its service disabled)
-        if ! command -v atest &>/dev/null; then
-            if apt-get install -y -qq --no-install-recommends direwolf; then
-                print_success "direwolf installed"
-            else
-                print_warning "Could not install direwolf; the recordings page won't show packets"
-            fi
-        fi
-    else
-        # Non-Debian systems
-        if ! command -v crontab &>/dev/null; then
-            print_warning "Please install 'cron' manually for your distribution"
-        fi
-        if ! command -v jq &>/dev/null; then
-            print_warning "Please install 'jq' manually for your distribution"
-        fi
+    if ! command -v apt-get &>/dev/null; then
+        [[ ${#missing[@]} -eq 0 ]] ||
+            print_warning "Please install these manually for your distribution: ${missing[*]}"
+        return 0
     fi
+
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq || print_warning "apt-get update failed; trying with the package lists already here"
+    if [[ ${#missing[@]} -gt 0 ]]; then
+        print_info "Installing ${missing[*]}..."
+        if ! apt-get install -y -qq "${missing[@]}"; then
+            print_error "Could not install ${missing[*]}, which app_rpt__ultra needs"
+            exit 1
+        fi
+        systemctl enable --now cron 2>/dev/null || true
+    fi
+    print_success "Required packages present"
+
+    # The direwolf package leaves its service disabled; only its atest is used
+    for entry in "${optional[@]}"; do
+        IFS=: read -r cmd package without <<<"$entry"
+        command -v "$cmd" &>/dev/null && continue
+        if apt-get install -y -qq --no-install-recommends "$package"; then
+            print_success "$package installed"
+        else
+            print_warning "Could not install $package; $without"
+        fi
+    done
 }
 
 configure_asterisk_user() {
@@ -643,7 +643,12 @@ install_lib_files() {
     print_step "Installing Library Files"
 
     if [[ -d "$SOURCE_APP_RPT/lib" ]]; then
-        cp -r "$SOURCE_APP_RPT/lib/"* "$DEST_DIR/lib/" 2>/dev/null || true
+        # A reinstall keeps what the operator has edited
+        local f kept=()
+        for f in autodialers.txt mailboxes.txt emergency_autodialers.txt exemptions.txt states; do
+            if [[ -e "$DEST_DIR/lib/$f" ]]; then kept+=(--exclude="/$f"); fi
+        done
+        rsync -a "${kept[@]}" "$SOURCE_APP_RPT/lib/" "$DEST_DIR/lib/"
         print_success "Library files installed"
     fi
 }
@@ -801,6 +806,32 @@ install_recordings_page() {
     fi
 }
 
+# Hubs only: the signed-in side of the recordings page (markkeeper.sh).  Nobody
+# can sign in until a password is set with htpasswd.
+install_recordings_private() {
+    local conf=app_rpt__ultra-recordings-private
+    [[ -d /etc/apache2/conf-available && -f "$SCRIPT_DIR/$conf.conf" ]] || return 0
+    ! grep -q '^FETCHLOCAL=1' "$DEST_DIR/config.ini" 2>/dev/null || return 0
+    install -d -o www-data -g www-data -m 755 /var/lib/app_rpt__ultra
+    if [[ ! -e /etc/apache2/app_rpt_recordings.htpasswd ]]; then
+        install -o root -g www-data -m 640 /dev/null /etc/apache2/app_rpt_recordings.htpasswd
+    fi
+    sed "s|/opt/app_rpt/|$DEST_DIR/|" "$SCRIPT_DIR/$conf.conf" >"/etc/apache2/conf-available/$conf.conf"
+    # A module that runs scripts only works after a full restart, not a reload
+    local how=reload
+    apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
+    a2enmod -q cgid >/dev/null 2>&1 || true
+    a2enconf -q "$conf" >/dev/null 2>&1 || true
+    if apache2ctl configtest >/dev/null 2>&1; then
+        systemctl "$how" apache2 2>/dev/null || true
+        [[ -s /etc/apache2/app_rpt_recordings.htpasswd ]] ||
+            print_info "To sign in on the recordings page, set a password: sudo htpasswd -B /etc/apache2/app_rpt_recordings.htpasswd <name>"
+    else
+        a2disconf -q "$conf" >/dev/null 2>&1 || true
+        print_warning "Apache rejected $conf.conf; left disabled, so nobody can sign in on the recordings page"
+    fi
+}
+
 install_crontab() {
     print_step "Installing Crontab"
 
@@ -810,18 +841,22 @@ install_crontab() {
     # Get existing crontab
     crontab -u "$OWNER_USER" -l > "$crontab_file" 2>/dev/null || true
 
-    # Check if actual cron jobs (not just comments) already installed
-    if grep -q "$DEST_DIR/bin/" "$crontab_file" 2>/dev/null; then
-        print_warning "Crontab entries already exist"
-        rm -f "$crontab_file"
-        return
-    fi
-
-    cat >> "$crontab_file" << EOF
-
-# ==============================================================================
-# app_rpt__ultra cron jobs
-# ==============================================================================
+    # Add the jobs that aren't there yet
+    local job command added=0
+    while IFS= read -r job; do
+        command="${job#*"$DEST_DIR"}"
+        command="$DEST_DIR${command%% >*}"
+        command="${command%"${command##*[! ]}"}"
+        # datadumper.sh and "datadumper.sh upload" are different jobs
+        if grep -vE '^[[:space:]]*#' "$crontab_file" | grep -F "$command" | grep -qE "$command[[:space:]]*(>|$)"; then
+            continue
+        fi
+        if [[ $added -eq 0 ]] && ! grep -q '^# app_rpt__ultra cron jobs' "$crontab_file"; then
+            printf '\n# %s\n# app_rpt__ultra cron jobs\n# %s\n' "$(printf '=%.0s' {1..78})" "$(printf '=%.0s' {1..78})" >>"$crontab_file"
+        fi
+        printf '%s\n' "$job" >>"$crontab_file"
+        added=$((added + 1))
+    done << EOF
 * * * * *      $DEST_DIR/bin/idkeeper.sh        >/dev/null 2>&1
 * * * * *      $DEST_DIR/bin/tailkeeper.sh      >/dev/null 2>&1
 * * * * *      $DEST_DIR/bin/timekeeper.sh      >/dev/null 2>&1
@@ -835,10 +870,16 @@ install_crontab() {
 @reboot        sleep 90 && $DEST_DIR/bin/statekeeper.sh reassert >/dev/null 2>&1
 EOF
 
-    crontab -u "$OWNER_USER" "$crontab_file" || { rm -f "$crontab_file"; die_with_error "Failed to install crontab"; }
+    if [[ $added -eq 0 ]]; then
+        print_success "Crontab entries already present"
+        rm -f "$crontab_file"
+        return
+    fi
+
+    crontab -u "$OWNER_USER" "$crontab_file" || { rm -f "$crontab_file"; print_error "Failed to install crontab"; exit 1; }
     rm -f "$crontab_file"
 
-    print_success "Crontab installed"
+    print_success "Crontab installed ($added jobs added)"
 }
 
 set_permissions() {
@@ -1020,6 +1061,7 @@ main() {
     generate_voice_id
     install_crontab
     install_recordings_page
+    install_recordings_private
     record_version
     stage_release
     set_permissions

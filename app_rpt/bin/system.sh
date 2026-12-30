@@ -2,7 +2,7 @@
 
 #
 #    app_rpt__ultra :: the ultimate controller experience for app_rpt
-#    Copyright (C) 2025   John D. Lewis (AI3I)
+#    Copyright (C) 2020-2027   John D. Lewis (AI3I)
 #
 #    This program is free software: you can redistribute it and/or modify
 #    it under the terms of the GNU General Public License as published by
@@ -21,23 +21,22 @@
 source "%%BASEDIR%%/bin/common.sh"
 set -euo pipefail
 
-case "$1" in
+# systemd stops Asterisk itself on the way down.  Stopping it here first would
+# end this script too, before it got to the reboot: app_rpt runs it as part of
+# the Asterisk service.
+case "${1:-}" in
 reboot) # Reboot System
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_and_start_system"
     wait_quiet
-    systemctl stop asterisk
-    sleep 3
-    reboot
+    systemctl reboot
     exit 0
     ;;
 halt) # Halt System
     sleep 2
     asterisk -rx "rpt localplay $MYNODE rpt/stop_system"
     wait_quiet
-    systemctl stop asterisk
-    sleep 3
-    poweroff
+    systemctl poweroff
     exit 0
     ;;
 *) # Error
