@@ -446,6 +446,8 @@ mode=$(mode_name "$mode")
 
 case "$mode" in
 litzalert) # Long Tone Zero (LiTZ) Alert
+    # Mail and e-mail for the control operators, in case nobody answers
+    "$BINDIR/warnkeeper.sh" litz || log_error "The LiTZ alert could not be left for the control operators"
     ast_cmd "rpt fun $MYNODE *8404#"
     wait_quiet
     ast_play rpt/litz_alert

@@ -134,6 +134,7 @@ function register() {
     <p class="muted">An administrator looks at every request. You can sign in once it is approved.</p>
     ${field("call", "Callsign", CALL)}${field("name", "Name", 'autocomplete="name" maxlength="60" required')}${field("email", "Email", 'type="email" autocomplete="email" maxlength="120" required')}${field("phone", "Phone", PHONE + " required", "With area code")}
     ${field("password", "Choose a password", NEWPW, "At least 10 characters")}
+    <label>Are you a club member?<select name="member" required><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
     <label>What would you like to use it for? <small>Optional</small><textarea name="why" rows="2" maxlength="300"></textarea></label>
     <div class="row"><button>Send request</button><button type="button" class="alt" data-act="back">Cancel</button></div></form>`,
     { go: async f => { const a = await api("register", f); signin(); say("Your request was sent." + (a.mail ? " You'll get an email when it is approved." : " Ask an administrator, or try signing in later.")); }, back: signin });
@@ -186,9 +187,9 @@ function enroll(k) {
 async function boxes() {
   const d = (await api("boxes")).boxes, mine = me.box;
   show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>
-    <section class="card"><h2>Mailbox directory</h2><p>To leave a message on the radio, press <b>*51</b>, their box, ${mine ? `your box (<b>${esc(mine)}</b>)` : "your box"} and a message number, such as 0 for "Please call me". The <a href="/manual/user.html#mail">manual</a> has the list.</p>
+    <section class="card"><h2>Mailbox directory</h2><p>To leave a message on the radio, press <b>*51</b>, their box, ${mine ? `your box (<b>${esc(mine)}</b>)` : "your box"} and a message number: 1 is "Please call me", and 0 records your own message. The <a href="/manual/user.html#mail">manual</a> has the list.</p>
     ${mine ? "" : '<p class="note">You don\'t have a mailbox. Ask a control operator for one.</p>'}
-    ${d.length ? `<label>Find <small>Callsign, name or box</small><input id="find" autocomplete="off"></label><div class="t"><table><thead><tr><th>Box</th><th>For</th><th>Name</th>${mine ? "<th>\"Please call me\"</th>" : ""}</tr></thead><tbody>${d.map(b => `<tr><td><b>${esc(b[0])}</b></td><td>${esc(b[1])}</td><td>${esc(b[2])}</td>${mine ? `<td>${b[0] === mine ? "You" : `<b>*51${esc(b[0])}${esc(mine)}0</b>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : "<p>No mailboxes yet.</p>"}</section>`, { back: home });
+    ${d.length ? `<label>Find <small>Callsign, name or box</small><input id="find" autocomplete="off"></label><div class="t"><table><thead><tr><th>Box</th><th>For</th><th>Name</th>${mine ? "<th>\"Please call me\"</th>" : ""}</tr></thead><tbody>${d.map(b => `<tr><td><b>${esc(b[0])}</b></td><td>${esc(b[1])}</td><td>${esc(b[2])}</td>${mine ? `<td>${b[0] === mine ? "You" : `<b>*51${esc(b[0])}${esc(mine)}1</b>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : "<p>No mailboxes yet.</p>"}</section>`, { back: home });
   if ($("find")) $("find").oninput = e => { for (const tr of app.querySelectorAll("tbody tr")) tr.hidden = !tr.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase()); };
 }
 
@@ -231,15 +232,15 @@ function verify() {
 }
 
 const LISTS = {
-  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first. In names, small letters make words, such as <b>mobile</b>. Capitals and digits are read one by one, such as <b>W1AW</b>. A word the repeater doesn't know is spelled out." },
-  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "Boxes 01 to 98 are for callsigns or names, such as <b>W1AW mobile</b> or <b>club</b>. Club members get one when they are approved. Administrators can also use 00 and 99. Names are read the same way as for autodialers." },
-  emergency_autodialers: { title: "Emergency numbers", slot: 2, one: "emergency number", help: "On the radio, <b>*9</b> and the slot calls the number. <b>Never call these to test them.</b> Names are read the same way as for autodialers." } };
+  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first." },
+  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "Boxes 01 to 98 are for callsigns or names, such as <b>W1AW mobile</b> or <b>club</b>. Club members get one when they are approved. Administrators can also use 00 and 99." },
+  emergency_autodialers: { title: "Emergency numbers", slot: 2, one: "emergency number", help: "On the radio, <b>*9</b> and the slot calls the number. <b>Never call these to test them.</b>" } };
 async function lists() {
   if (!me.verified) return verify();
   const d = await api("lists"), box = n => n === "mailboxes", may = n => !n.startsWith("emergency") || me.rank === 3;
   const line = (n, r) => { const L = LISTS[n], ro = may(n) ? "" : "readonly";
     return `<div class="slot"><input aria-label="Slot" inputmode="numeric" maxlength="${L.slot}" value="${esc(r[0])}" ${ro}>${box(n) ? "" : `<input aria-label="Phone number" type="tel" placeholder="Phone number" value="${esc(r[1])}" ${ro}>`}<input aria-label="${box(n) ? "Callsign or name" : "Name"}" ${box(n) ? 'placeholder="Callsign or name"' : 'placeholder="Name to say, like W1AW mobile"'} value="${esc(r[box(n) ? 1 : 2])}" ${ro}>${ro ? "" : '<button type="button" class="link del">Delete</button>'}<div class="why" hidden></div></div>`; };
-  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div><p class="sync">Changes work on this hub as soon as you save. Its other nodes get them in about 5 minutes, or when they are next online, and lose any lists of their own.</p>` + Object.keys(LISTS).map(n => { const L = LISTS[n];
+  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div><p class="sync">Changes work on this hub as soon as you save. Its other nodes get them in about 5 minutes, or when they are next online, and lose any lists of their own.</p><section class="card"><h2>How names are read on the air</h2><p><b>Capital letters and numbers</b> are read one by one: <b>W1AW</b> is "W, 1, A, W".</p><p><b>Lowercase words</b> are spoken as words from the repeater's male voice vocabulary: <b>mobile</b> is "mobile". A word that isn't in the vocabulary is spelled out.</p><p>Don't start a word with a capital: <b>Mobile</b> is spelled out, letter by letter.</p></section>` + Object.keys(LISTS).map(n => { const L = LISTS[n];
     return `<section class="card" id="L${n}"><h2>${L.title}</h2><p class="muted">${L.help}${may(n) ? "" : " Only administrators can change these."}</p><div class="slots">${d[n].rows.map(r => line(n, r)).join("")}</div>
       ${may(n) ? `<div class="bar"><button type="button" class="alt add">Add ${/^[aeiou]/.test(L.one) ? "an" : "a"} ${L.one}</button>${box(n) ? '<button type="button" class="alt" data-act="give">Give every member a box</button>' : ""}<span class="end"><span class="muted state"></span><button data-act="save" data-name="${n}">Save</button></span></div>` : ""}</section>`; }).join("") +
     `<p class="muted">Emergency numbers are the same on every node.</p>`,
@@ -281,7 +282,7 @@ async function admin() {
   if (!me.verified) return verify();
   const d = await api("list"), wait = d.people.filter(p => p.status === "pending"), rest = d.people.filter(p => p.status !== "pending");
   const pick = (l, id) => `<select aria-label="Level for ${id}">${Object.keys(LEVELS).map(k => `<option value="${k}" ${k === l ? "selected" : ""}>${name(k)}</option>`).join("")}</select>`;
-  const who = p => `<b>${esc(p.call)}</b> ${esc(p.name)}<br><span class="muted">${p.email ? esc(p.email) : "No email"} · ${p.phone ? esc(p.phone) : "No phone"}</span>`;
+  const who = p => `<b>${esc(p.call)}</b> ${esc(p.name)}<br><span class="muted">${p.email ? esc(p.email) : "No email"} · ${p.phone ? esc(p.phone) : "No phone"}${p.member ? ` · ${p.member === "yes" ? "Club member" : "Not a club member"}` : ""}</span>`;
   const by = l => l[4] ? ` by ${esc(l[4])}` : "";
   const code = (a, call) => { let s = a.warn ? [a.warn] : []; if (a.setup) s.push(`Give ${call} this authenticator setup code: ${a.setup} (works once, for 7 days).`); if (a.code) s.push(`Give ${call} this code: ${a.code} (works once).`); return s.join(" "); };
   const again = async (text, bad) => { me = await api("me"); await admin(); say(text, bad); };

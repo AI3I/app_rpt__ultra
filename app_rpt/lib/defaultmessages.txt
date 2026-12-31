@@ -12,14 +12,18 @@
 27 is grouchy today
 28 congratulations
 29 is net control
-# Mailbox messages (*51 + to + from + message, optionally followed by digits)
-40 please call me
-41 call me at
-42 call me on
-43 call me on node
-44 call me tonight
-45 call me tomorrow
-46 please call home
-47 meet me on the net tonight
-48 club meeting tonight
-49 thank_you
+# Mailbox messages (*51 + to + from + message, optionally followed by digits).
+# Message 0 is a recording of the sender's own, so slot 40 isn't used.
+41 please call me
+42 call me at
+43 call me on
+44 call me on node
+45 call me tonight
+46 call me tomorrow
+47 please call home
+48 meet me on the net tonight
+49 club meeting tonight
+# Messages A, B and C, for the repeater and the control operators
+57 intruder alert node
+58 please check node
+59 please call a control operator

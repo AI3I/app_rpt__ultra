@@ -35,6 +35,9 @@ KERCHUNK_WARNDELAY=2                          # Pause before the reminder (secon
 #
 MAILTAIL=2                                    # 0: never; 1: in rotation; 2: ahead of others
 MAILRETAIN=7                                  # Retention period (days; 0: until cleared)
+WARNTEMP=80                                   # Warn at this processor temperature (C; 0: never)
+WARNDISK=90                                   # Warn when a disk is this full (%; 0: never)
+WATCHNODES=""                                 # Hub: nodes to warn about when silent, "1998 1999"
 
 # ==============================================================================
 #    Signal Report Settings
@@ -100,7 +103,7 @@ CTUNL=ct51                                    # System Unlinked ("unlinkedct")
 CTRMT=ct47                                    # Remote Telemetry ("remotect")
 CTUNK=ct50                                    # Link Unkeyed ("linkunkeyct")
 CTNET=ct89                                    # Net Operations
-CTTAC=ct49                                    # Command Operations
+CTTAC=ct66                                    # Command Operations
 CTLIM=ct65                                    # Limited Operations
 CTSVC=ct64                                    # Service Operations
 CTSTL=ct00                                    # Secure Operations

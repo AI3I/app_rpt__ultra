@@ -1288,7 +1288,7 @@ install_new_features() {
     local current
 
     if [[ "$DRY_RUN" == true ]]; then
-        log_info "[DRY RUN] Would add the mailkeeper.sh cron job, mailbox/demo/autodial/autopatch/pad test/remote base dialplan contexts, *51-*60, *A readback and *B"
+        log_info "[DRY RUN] Would add the mailkeeper.sh and warnkeeper.sh cron jobs, mailbox/demo/autodial/autopatch/pad test/remote base dialplan contexts, *51-*60, *A readback and *B"
         return 0
     fi
 
@@ -1313,6 +1313,15 @@ install_new_features() {
             log_info "Cron job added: mailkeeper.sh purge (hourly)"
         else
             log_warn "Could not add the mailkeeper.sh cron job; old mail won't expire"
+        fi
+    fi
+
+    current=$(crontab -u asterisk -l 2>/dev/null || true)
+    if ! grep -qF "$INSTALL_BASE/bin/warnkeeper.sh" <<<"$current"; then
+        if printf '%s\n%s\n' "$current" "* * * * *      $INSTALL_BASE/bin/warnkeeper.sh check   >/dev/null 2>&1" | crontab -u asterisk -; then
+            log_info "Cron job added: warnkeeper.sh check (every minute)"
+        else
+            log_warn "Could not add the warnkeeper.sh cron job; there won't be warnings about logins, power, heat or disks"
         fi
     fi
 
@@ -1345,6 +1354,17 @@ install_new_features() {
     add_dialplan_block '^; Autopatch Readback' '^; Touch-Tone pad test' autopatch "Autopatch readback and redial"
     add_dialplan_block '^; Touch-Tone pad test' '^; Remote Base' padtest "Touch-Tone pad test"
     add_dialplan_block '^; Remote Base' '^; Courtesy Tone Management' remotebase "Remote base"
+    # Mail message 0 records, 1-9 and A-D are predefined (2.0.23)
+    for s in /etc/asterisk/custom/extensions.conf "$BACKUP_BASE"/*/extensions.conf; do
+        grep -q '^exten => _XXXXX,1,NoOp(Mailbox Leave' "$s" 2>/dev/null || continue
+        sed -i -e 's/^exten => _XXXXX,1,NoOp(Mailbox Leave/exten => _XXXX[0-9A-Da-d],1,NoOp(Mailbox Leave/' \
+            -e 's/^exten => _XXXXXX\.,1,NoOp(Mailbox Leave/exten => _XXXX[0-9A-Da-d]X.,1,NoOp(Mailbox Leave/' \
+            -e 's/^exten => _X,1,NoOp(Mailbox Preview/exten => _[0-9A-Da-d],1,NoOp(Mailbox Preview/' "$s"
+        # One digit after the message didn't match before
+        sed -i "/^exten => _XXXX\[0-9A-Da-d\]X\.,1,NoOp(Mailbox Leave/i exten => _XXXX[0-9A-Da-d]X,1,NoOp(Mailbox Leave: \${EXTEN})\n same => n,System($INSTALL_BASE/bin/mailkeeper.sh leave \${EXTEN})\n same => n,Hangup()" "$s"
+        [[ "$s" == /etc/asterisk/custom/extensions.conf ]] && asterisk -rx "dialplan reload" &>/dev/null
+        log_info "Mailbox messages 0-9 and A-D in the dialplan: $s"
+    done
     add_rpt_functions '^5[1-4][[:space:]]*=' '^5[1-4]=autopatchup,context=(mail|demo)' '^50[[:space:]]*=' \
         'context=mailwriter' "Mailbox and demonstration (*51-*54)"
     add_rpt_functions '^5[5-7][[:space:]]*=' '^5[5-7]=' '^54[[:space:]]*=' \
@@ -2003,6 +2023,12 @@ main() {
             sudo -u asterisk "$INSTALL_BASE/bin/timekeeper.sh" &>/dev/null || true
             sudo -u asterisk "$INSTALL_BASE/bin/datekeeper.sh" &>/dev/null ||
                 log_warn "datekeeper.sh failed; the date announcement is silent until midnight"
+            # Mailbox messages 0-8 of 2.0.22 and earlier are 1-9 now
+            if built=$(sudo -u asterisk "$INSTALL_BASE/bin/mailkeeper.sh" renumber 2>/dev/null); then
+                [[ -z "$built" ]] || log_info "$built"
+            else
+                log_warn "mailkeeper.sh renumber failed; the mailbox messages keep their old numbers"
+            fi
             # Canned mailbox and demonstration messages, only into empty slots
             if built=$(sudo -u asterisk "$INSTALL_BASE/bin/msgwriter.sh" defaults 2>/dev/null); then
                 log_info "${built}"

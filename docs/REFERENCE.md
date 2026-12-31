@@ -30,12 +30,12 @@ Changes are logged to `log/state_history.log` as `time, previous, new, trigger, 
 |night|02|night operation|Formerly nighttime. Control state `SSNGT` (8: autopatch off) (scheduled 22:30).|
 |net|03|net operation|Time-out timer off (control state 2), special ID, kerchunk off, 1-hour tails, net courtesy tone, alerts ignored.|
 |command|04|command operation|Formerly tactical (still accepted). Scheduler off, special ID, kerchunk off, 1-hour tails, command courtesy tone (`CTTAC`), alerts ignored.|
-|limited|05|limited operation|Drops all links and refuses new ones and incoming connections (control state `SSLIM`, 6); limited courtesy tone (`CTLIM`, Morse L); scheduler off so it holds until changed. Links stay down afterwards until reconnected (`*74` reconnects those that were up).|
-|service|06|service operation|For work at the site or testing: scheduler (control state `SSSVC`, 7), kerchunk monitoring and NWS alerts off, so nothing changes mode underneath you; service courtesy tone (`CTSVC`, Morse T).|
-|secure|07|secure operation|Formerly stealth. The repeater works but says nothing except its CW ID: no telemetry, voice ID, tails or courtesy tones. Control state 9: no linking, incoming connections, autopatch or scheduler.|
+|limited|05|limited operation|Drops all links and refuses new ones and incoming connections (control state `SSLIM`, 6); limited courtesy tone (`CTLIM`); scheduler off so it holds until changed. Links stay down afterwards until reconnected (`*74` reconnects those that were up).|
+|service|06|service operation|For work at the site or testing: scheduler (control state `SSSVC`, 7), kerchunk monitoring and NWS alerts off, so nothing changes mode underneath you; service courtesy tone (`CTSVC`).|
+|secure|07|secure operation|Formerly stealth. The repeater works but says nothing except its CW ID: no telemetry, voice ID, tails or courtesy tones. Control state 9: no new links, incoming connections, autopatch or scheduler. Links already up stay up.|
 |weatheralert|08|weather alert|Overlay: weather alert courtesy tone, 5-minute tails; keeps the base mode's control state.|
 |severeweather|09|severe weather alert|Overlay: severe weather courtesy tone, 3-minute tails, special ID, scheduler off, page and alert tone.|
-|litzalert|10||Event, not a mode: LiTZ pages and announcements for control operators.|
+|litzalert|10||Event, not a mode: LiTZ pages and announcements for control operators, and mail for box 99.|
 |clock|11||Event, not a mode: the CAT-1000 grandfather clock chime, then the time.|
 ### idkeeper.sh
 #### CRONTAB: every minute
@@ -60,12 +60,20 @@ This follows _statekeeper.sh_ behavior and adjusts tail messages based upon oper
 |MAILTAIL|{ 0 .. 2 } (_fixed range integer_)|Waiting mail as a tail message: _**0**_ never, _**1**_ in rotation with the other tails, _**2**_ ahead of them (default).|
 ### mailkeeper.sh
 #### CRONTAB: hourly (`purge`); also run by the `[mailwriter]`, `[mailreader]`, `[mailclear]` and `[mailpreview]` dialplan contexts and by `*55`
-Mailboxes, after the RC-850. Everyone has a 2-digit mailbox (00-99) in `mailboxes.txt`; mail is one of the ten predefined messages in slots 40-49, left for one box from another, optionally followed by up to 11 digits. `*51<to><from><n>[<digits>]` leaves message _n_ (slot 40+_n_), `*52<box>` reads a mailbox (who from, when, the message and digits), `*53<box>` clears it, `*55` says who has mail and `*56<n>` previews message _n_. Leaving the same mail twice keeps one copy. A message whose slot is no longer recorded is skipped (and logged) when the mailbox is read. Whenever mail changes, `tails/mail_waiting.ulaw` ("messages for <callsign> ...") is rebuilt or removed for _tailkeeper.sh_. `purge` also drops lines in an older format.
+Mailboxes, after the RC-850. Everyone has a 2-digit mailbox (00-99) in `mailboxes.txt`; mail is left for one box from another: a recording (message 0), one of the predefined messages in slots 41-49 (1-9), or one of those for the control operators (A-C in slots 57-59, and D for Long Tone Zero, only from box 00 or 99), optionally followed by up to 11 digits. `*51<to><from><n>[<digits>]` leaves message _n_, `*52<box>` reads a mailbox (who from, when, the message and digits), `*53<box>` clears it, `*55` says who has mail and `*56<n>` previews message _n_. Leaving the same mail twice keeps one copy. A message whose slot is no longer recorded is skipped (and logged) when the mailbox is read. Whenever mail changes, `tails/mail_waiting.ulaw` ("messages for <callsign> ...") is rebuilt or removed for _tailkeeper.sh_. `purge` also drops lines in an older format.
 |Variables|Values|Description & Behaviors (config.ini)|
 |-|-|-|
 |MAILBOX|/opt/app_rpt/lib/mailboxes.txt|Mailboxes: `<2-digit box> <callsign or name>` per line.|
-|MAILINDEX|/opt/app_rpt/lib/mailindex.txt|Mail: `<to box> <from box> <message 0-9> <epoch> [<digits>]` per line, kept by _mailkeeper.sh_.|
+|MAILINDEX|/opt/app_rpt/lib/mailindex.txt|Mail: `<to box> <from box> <message 0-9, A-D> <epoch> [<digits>]` per line, kept by _mailkeeper.sh_.|
 |MAILRETAIN|{ 0 .. } (_integer_)|Days mail is kept; _**0**_ keeps it until cleared.|
+### warnkeeper.sh
+#### CRONTAB: every minute (`check`); also run by _statekeeper.sh_ (`litz`) and _accountkeeper.sh_ (`web`)
+Warnings for the control operators: mail for box 99 from box 00, on the node and on its hub, and an email from the hub to every administrator (`accountkeeper.sh mail` sets up email). See [Warnings](OPERATIONS.md#warnings).
+|Variables|Values|Description & Behaviors (config.ini)|
+|-|-|-|
+|WARNTEMP|_integer_|Processor temperature to warn at, in degrees C (default 80); _**0**_ never.|
+|WARNDISK|{ 0 .. 100 } (_integer_)|Percent of a disk in use to warn at (default 90); _**0**_ never.|
+|WATCHNODES|_node numbers_|On the hub: nodes that should always be on. One that isn't in touch for 20 minutes gets a warning. Leave out mobile and portable nodes.|
 ### demoreader.sh
 #### Run by the `[demoreader]` dialplan context (`*54`)
 The RC-850's "demo tag": `*54<n><box>` speaks the callsign of mailbox _box_ (from `MAILBOX`, `mailboxes.txt`), then demonstration message _n_ (1-5 = slot 25-29). The input is always three digits. A demonstration message alone is `*8325`-`*8329`.

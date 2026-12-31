@@ -482,11 +482,48 @@ class Accounts:
         except (OSError, ValueError):
             return None
 
-    def mail(self, to, subject, body):
+    # Warnings from warnkeeper.sh: what the e-mail says
+    WARNINGS = {
+        "litz": ("LiTZ emergency alert on node {n}", "Someone sent Long Tone Zero on node {n} at {t}.\nListen for a callsign in the recordings: {u}/recordings/#{n}"),
+        "login": ("Intruder alert on node {n}", "Too many wrong control operator codes on node {n} at {t}{who}.\nThe recordings: {u}/recordings/#{n}"),
+        "web": ("Intruder alert on the account page", "Too many wrong passwords or codes on the account page at {t}{who}."),
+        "power": ("Low power on node {n}", "Node {n} has had too little voltage for 10 minutes, as of {t}. Check its power supply and cable: it can lock up or damage its memory card."),
+        "heat": ("Node {n} is too hot", "The processor of node {n} was at {d} degrees C at {t}. Check its fan and where it is."),
+        "disk": ("The disk of node {n} is almost full", "A disk of node {n} was {d}% full at {t}. Recordings and logs stop when it is full."),
+        "silent": ("Node {n} has gone silent", "Node {n} hasn't been in touch with its hub for 20 minutes, as of {t}. It may have no power or no Internet."),
+    }
+
+    def warned(self, kind, node, epoch, detail):
+        """E-mail the administrators; Long Tone Zero once in 10 minutes for each node"""
+        c = self.mailconf()
+        if not c or kind not in self.WARNINGS or not re.fullmatch(r"\d{4,7}", node):
+            return {"text": "Not e-mailed."}
+        if kind == "litz":
+            try:
+                self.throttle(("litz", node), 1, 600)
+            except Refused:
+                return {"text": "Not e-mailed again yet."}
+        t = time.localtime(int(epoch))
+        when = time.strftime("%-I:%M ", t) + ("a.m." if t.tm_hour < 12 else "p.m.") + time.strftime(" on %A, %B %-d", t)
+        call, _, ip = detail.partition(",")
+        who = f" (for {call}, from {ip})" if ip else f" (user {self.radioname(call)})" if call.isdigit() else ""
+        subject, body = (x.format(n=node, t=when, u=c["url"], d=detail, who=who) for x in self.WARNINGS[kind])
+        n = sum(self.mail(a["email"], subject, f"{body}\n\nThis is also in mailbox 99.", 5) for a in self.db.values()
+                if a["level"] == "administrator" and a["status"] == "active")
+        self.log("warning", node, f"{kind}, {n} e-mailed")
+        return {"text": f"{n} e-mailed."}
+
+    def radioname(self, id):
+        return next((f"{id}, {c}" for c, r in self.radio()[0].items() if r and str(r[0]) == id), id)
+
+    def intruder(self, call, ip):
+        threading.Thread(target=lambda: subprocess.run([f"{BIN}/warnkeeper.sh", "web", call, ip], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120), daemon=True).start()
+
+    def mail(self, to, subject, body, tries=1):
         c = self.mailconf()
         if not c or not to:
             return False
-        def send():
+        def send(left=tries):
             try:
                 m = EmailMessage()
                 m["From"], m["To"], m["Subject"] = c["from"], to, subject
@@ -502,6 +539,9 @@ class Accounts:
                     s.send_message(m)
             except (OSError, smtplib.SMTPException) as x:
                 self.log("email failed", "", type(x).__name__)
+                if left > 1:
+                    time.sleep(60)
+                    send(left - 1)
         threading.Thread(target=send, daemon=True).start()
         return True
 
@@ -544,8 +584,9 @@ class Accounts:
         macros = {}
         for n, what in found:
             macros[n] = macros.get(n, "") + " " + what
-        for _ in range(5):
-            if re.search(r"\*(MC|C(?![A-D]))", digits):
+        for depth in range(5):
+            # In a macro, *MC... is there on purpose: open to everyone (authkeeper.sh)
+            if re.search(r"\*C(?![A-D])" if depth else r"\*(MC|C(?![A-D]))", digits):
                 return True
             more = " ".join(macros.get(n, "") for n in re.findall(r"\*50(\d+)", digits))
             if not more:
@@ -626,9 +667,13 @@ class Accounts:
 
     def do_login(self, q, ip, token):
         call = self.callsign(q.get("call"))
-        self.throttle(("ip", ip), 30, 900)
-        self.throttle(("login", call, ip), 6, 900)
-        self.throttle(("login", call), 60, 900)
+        try:
+            self.throttle(("ip", ip), 30, 900)
+            self.throttle(("login", call, ip), 6, 900)
+            self.throttle(("login", call), 60, 900)
+        except Refused:
+            self.intruder(call, ip)
+            raise
         a = self.db.get(call, {})
         if not self.password(a.get("hash"), q.get("password")):
             raise Refused("Wrong callsign or password.", "403 Forbidden")
@@ -660,6 +705,9 @@ class Accounts:
 
     def do_register(self, q, ip, token):
         call, d, why = self.callsign(q.get("call")), self.details(q, False), self.text(q.get("why"), 300, "Your note")
+        member = q.get("member")
+        if member not in ("yes", "no"):
+            raise Refused("Say whether you're a club member.")
         p = self.newpassword(q.get("password"), call)
         self.throttle(("register", ip), 5, 3600)
         h = self.hash(p)
@@ -668,12 +716,12 @@ class Accounts:
                 raise Refused(f"{call} already has an account or a request. If you forgot the password, use \"Forgot password\".")
             if sum(a["status"] == "pending" for a in self.db.values()) >= 50:
                 raise Refused("Too many requests are waiting. Try again another day.")
-            self.db[call] = self.account(h, "user", "pending", why=why) | d
+            self.db[call] = self.account(h, "user", "pending", why=why, member=member) | d
             self.save()
             self.log("requested", call, ip)
             for a in self.db.values():
                 if a["level"] == "administrator" and a["status"] == "active":
-                    self.mail(a["email"], f"{call} asks for an account", f"{d['name']} ({call}) asks for an account.\n{d['email']}\n{d['phone']}\n\n{why}")
+                    self.mail(a["email"], f"{call} asks for an account", f"{d['name']} ({call}) asks for an account.\n{d['email']}\n{d['phone']}\nClub member: {member}\n\n{why}")
         return {"mail": bool(self.mailconf())}
 
     def do_forgot(self, q, ip, token):
@@ -874,7 +922,7 @@ class Accounts:
         """Mailboxes with mail on this node"""
         try:
             with open(f"{LIB}/mailindex.txt") as f:
-                return {x.split()[0] for x in f if re.match(r"\d\d \d\d \d \d+", x)}
+                return {x.split()[0] for x in f if re.match(r"\d\d \d\d [\dA-D] \d+", x)}
         except OSError:
             return set()
 
@@ -941,7 +989,7 @@ class Accounts:
         who = self.radio()[0]
         boxes = self.boxes()[1]
         return {"people": [{"call": c, "box": self.boxof(c, boxes), "radio": who.get(c, (None,))[0], "error": a.get("radio_error"),
-                            **{k: a.get(k) for k in ("name", "email", "phone", "level", "status", "created", "last", "why")}}
+                            **{k: a.get(k) for k in ("name", "email", "phone", "level", "status", "created", "last", "why", "member")}}
                            for c, a in sorted(self.db.items())], "log": self.history(), "mail": bool(self.mailconf())}
 
     def level(self, call, level, by):
@@ -1262,6 +1310,8 @@ class Accounts:
                             pass
                 self.save()
                 return {"text": f"{n} accounts checked"}
+            if do == "warning":
+                return self.warned(*args)
             q = dict(zip(("call", "level"), args))
             return getattr(self, "admin_" + do)(q, "root")
 
@@ -1315,7 +1365,7 @@ def serve():
 # ---------------------------------------------------------------- command line
 
 def cli():
-    need = {"list": 0, "add": 2, "level": 2, "remove": 1, "resetcode": 1, "setupcode": 1, "names": 1, "mail": 0}
+    need = {"list": 0, "add": 2, "level": 2, "remove": 1, "resetcode": 1, "setupcode": 1, "names": 1, "mail": 0, "warning": 4}
     if need.get(CMD) != len(ARGS):
         sys.exit("Usage: accountkeeper.sh list | add <callsign> <level> | level <callsign> <level> | remove <callsign> |\n"
                  "       resetcode <callsign> | setupcode <callsign> | names <users.json> | mail\n"

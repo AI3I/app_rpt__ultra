@@ -118,6 +118,14 @@ archiveformat=wav
 9011=*C911#                                                                              ; Grandfather Clock
 9012=*C912#                                                                              ; Announce the operating mode
 
+; User Macros
+; These need no login; remove one if it's abused.  Those with *MC... need
+; "authkeeper.sh apply" and a reload after any change here.
+8000=*CB#                                                                                ; Back to normal
+;8001=*MC901#                                                                            ; Day Operations
+;8002=*MC902#                                                                            ; Night Operations
+;8003=*MC903#                                                                            ; Net Operations
+
 ; Message Announcement Macros
 7101=*8396#                                                                              ; Provide warning of one minute for impending net
 7102=*8397#                                                                              ; Provide warning of five minutes for impending net

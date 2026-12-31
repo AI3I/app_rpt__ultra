@@ -807,7 +807,7 @@ This gives the system its distinctive, nostalgic voice quality reminiscent of cl
 |37|custom/emergency_autodial_7|Emergency Auto Dialer #7|_empty_|
 |38|custom/emergency_autodial_8|Emergency Auto Dialer #8|_empty_|
 |39|custom/emergency_autodial_9|Emergency Auto Dialer #9|_empty_|
-|40|custom/mailbox_0|Mailbox #0|_empty_|
+|40|custom/mailbox_0|_Not used_|_empty_|
 |41|custom/mailbox_1|Mailbox #1|_empty_|
 |42|custom/mailbox_2|Mailbox #2|_empty_|
 |43|custom/mailbox_3|Mailbox #3|_empty_|
@@ -824,9 +824,9 @@ This gives the system its distinctive, nostalgic voice quality reminiscent of cl
 |54|custom/available_54|Available for Custom Messages|_empty_|
 |55|custom/available_55|Available for Custom Messages|_empty_|
 |56|custom/available_56|Available for Custom Messages|_empty_|
-|57|custom/available_57|Available for Custom Messages|_empty_|
-|58|custom/available_58|Available for Custom Messages|_empty_|
-|59|custom/available_59|Available for Custom Messages|_empty_|
+|57|custom/mailbox_a|Mailbox #A|intruder alert node|
+|58|custom/mailbox_b|Mailbox #B|please check node|
+|59|custom/mailbox_c|Mailbox #C|please call a control operator|
 |60|tails/severe_weather_alert|Severe Weather Alert|"SEVERE WEATHER ALERT"|
 |61|tails/weather_alert|Weather Alert|"WEATHER ALERT"|
 |62|weather/space_geomag_minor|Space Weather: Geomag Minor|_auto-generated_|

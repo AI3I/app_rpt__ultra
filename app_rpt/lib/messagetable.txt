@@ -55,9 +55,9 @@
 54 custom/available_54
 55 custom/available_55
 56 custom/available_56
-57 custom/available_57
-58 custom/available_58
-59 custom/available_59
+57 custom/mailbox_a
+58 custom/mailbox_b
+59 custom/mailbox_c
 60 tails/severe_weather_alert
 61 tails/weather_alert
 62 weather/space_geomag_minor

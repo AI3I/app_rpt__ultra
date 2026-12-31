@@ -84,7 +84,9 @@ exten => _XX.,1,NoOp(Message Writer: ${EXTEN})
 
 ; Mailboxes & Demonstration Messages
 ; Mailboxes (mailkeeper.sh; 2-digit boxes listed in mailboxes.txt)
-;   *51<to><from><n>[<digits>]   leave predefined message n (slot 40+n),
+;   *51<to><from><n>[<digits>]   leave message n: 0 records your own, 1-9 are
+;                                predefined (slots 41-49), and so are A-D
+;                                (slots 57-59, D is LiTZ; from box 00 or 99 only),
 ;                                optionally followed by up to 11 digits
 ;                                (no separator: "*" would start a new
 ;                                command)
@@ -94,10 +96,13 @@ exten => _XX.,1,NoOp(Message Writer: ${EXTEN})
 ;   (*55, who has mail, is a plain cmd function in rpt.conf)
 
 [mailwriter]
-exten => _XXXXX,1,NoOp(Mailbox Leave: ${EXTEN})
+exten => _XXXX[0-9A-Da-d],1,NoOp(Mailbox Leave: ${EXTEN})
  same => n,System(/opt/app_rpt/bin/mailkeeper.sh leave ${EXTEN})
  same => n,Hangup()
-exten => _XXXXXX.,1,NoOp(Mailbox Leave: ${EXTEN})
+exten => _XXXX[0-9A-Da-d]X,1,NoOp(Mailbox Leave: ${EXTEN})
+ same => n,System(/opt/app_rpt/bin/mailkeeper.sh leave ${EXTEN})
+ same => n,Hangup()
+exten => _XXXX[0-9A-Da-d]X.,1,NoOp(Mailbox Leave: ${EXTEN})
  same => n,System(/opt/app_rpt/bin/mailkeeper.sh leave ${EXTEN})
  same => n,Hangup()
 
@@ -112,7 +117,7 @@ exten => _XX,1,NoOp(Mailbox Clear: ${EXTEN})
  same => n,Hangup()
 
 [mailpreview]
-exten => _X,1,NoOp(Mailbox Preview: ${EXTEN})
+exten => _[0-9A-Da-d],1,NoOp(Mailbox Preview: ${EXTEN})
  same => n,System(/opt/app_rpt/bin/mailkeeper.sh preview ${EXTEN})
  same => n,Hangup()
 

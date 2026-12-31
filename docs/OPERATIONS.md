@@ -96,6 +96,16 @@ Off as shipped. To put the `*C0`-`*C9` commands behind it, as root on the node:
 ```
 Codes depend on the clock: a node that starts without internet and has no real-time clock refuses every login until its time is right. See [REFERENCE.md](REFERENCE.md#authkeepersh).
 
+#### Macros that need no login
+A macro can open one locked command to everyone, so users can do what you choose without a login. Write the command with an M in front: `*MC901` for `*C901`.
+```
+*508000 - Back to normal (*CB)
+*508001 - Day operations         (commented out as shipped)
+*508002 - Night operations       (commented out as shipped)
+*508003 - Net operations         (commented out as shipped)
+```
+They are under "User Macros" in `rpt.conf`. After changing one that has `*MC...`, run `authkeeper.sh apply` as root and reload app_rpt. If one is abused, remove it the same way; the command itself still works for control operators.
+
 ### Message Playback (Slot System)
 ```
 *83XX#  - Play message slot XX (00-99)
@@ -142,33 +152,58 @@ The RC-850's demo prefix played the stored IDs, the time and the firmware level.
 |Call slot + demo tag|`*54` (below)|
 
 ### Mailboxes
-Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <name>`, such as `07 W1AW` or `08 W1AW mobile`; lowercase words are said as words, anything with a digit is spelled). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
+Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <name>`, such as `07 W1AW` or `08 W1AW mobile`; lowercase words are said as words, anything with a digit is spelled). Mail is a recording of the sender's own voice (message 0) or a predefined message (1-9, and A-D for control operators), with wording such as "please call me". Program the predefined ones with the message writer like any other slot, e.g. `*C7041D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
 ```
-*51TTFFN        - Leave message N (slot 4N) for box TT from box FF
+*51TTFF0        - Record a message for box TT from box FF
+*51TTFFN        - Leave message N (1-9 or A-D) for box TT from box FF
 *51TTFFNDDDD    - ...followed straight on by up to 11 digits
-                  e.g. *51060545551212 leaves slot 44 for box 06 from
+                  e.g. *51060555551212 leaves message 5 for box 06 from
                   box 05, with "5 5 5 1 2 1 2"
 *52BB           - Read mailbox BB: callsign, count, then each message:
                   from whom, when ("today at 3 15 p m"), the message
                   and any digits
 *53BB           - Clear mailbox BB
 *55             - Who has mail: "messages for ..." or "no messages"
-*56N            - Preview predefined message N (slot 4N)
+*56N            - Preview predefined message N (1-9 or A-D)
 ```
-The ten messages ship with defaults, built into each slot only while it's empty (your own recordings are never replaced; `lib/defaultmessages.txt`):
+The predefined messages ship with defaults, built into each slot only while it's empty (your own are never replaced; `lib/defaultmessages.txt`):
 
 |N|Slot|Default|
 |-|-|-|
-|0|40|please call me|
-|1|41|call me at ... (follow with a phone number)|
-|2|42|call me on ... (follow with a frequency)|
-|3|43|call me on node ... (follow with a node number)|
-|4|44|call me tonight|
-|5|45|call me tomorrow|
-|6|46|please call home|
-|7|47|meet me on the net tonight|
-|8|48|club meeting tonight|
-|9|49|thank you|
+|0||_your own recording_|
+|1|41|please call me|
+|2|42|call me at ... (follow with a phone number)|
+|3|43|call me on ... (follow with a frequency)|
+|4|44|call me on node ... (follow with a node number)|
+|5|45|call me tonight|
+|6|46|call me tomorrow|
+|7|47|please call home|
+|8|48|meet me on the net tonight|
+|9|49|club meeting tonight|
+|A|57|intruder alert, node ... (follow with a node number)|
+|B|58|please check node ... (follow with a node number)|
+|C|59|please call a control operator|
+|D||L I T Z emergency alert, node ... (someone sent Long Tone Zero; always these words)|
+
+**Long Tone Zero:** every LiTZ alert also leaves message D for box 99 from box 00, with the node number, so the control operators know about it even if nobody answered. A newer alert from the same node replaces the older one; `log/` has them all.
+
+#### Warnings
+
+The repeater leaves these for box 99 by itself, on the node and on its hub, and the hub emails every administrator (if [email is set up](#accounts)). They need boxes 00 and 99 in `mailboxes.txt`.
+
+|Mail|When|
+|-|-|
+|A|A control operator is locked out after wrong codes (`*CA`), someone tries 5 unknown user IDs in 15 minutes, or someone enters too many wrong passwords or codes on the account page|
+|B|A Raspberry Pi has too little voltage for 10 minutes on end; the processor reaches `WARNTEMP`; a disk is `WARNDISK` percent full; a node in `WATCHNODES` hasn't been in touch with the hub for 20 minutes|
+|D|Someone sent Long Tone Zero|
+
+A problem gets one warning, and another only if it comes back a day or more later (low power: a week). Intruder alerts come at most once an hour, and Long Tone Zero is emailed at most once in 10 minutes for each node. The email says what the problem is; the mail only names the node. If the hub can't be reached, the warning is passed on when it can, for up to a day. Clear the mail on each node: `*5399` only clears the node it's sent to.
+
+**Recording:** after `*51TTFF0`, release PTT. The node says "transmit message for W 1 A W from K 1 A B C" and beeps. Wait until it stops transmitting, key up, talk, and release PTT. It plays the message back and says who it's for. It uses app_rpt's parrot, so it needs no extra Asterisk module and works on half-duplex nodes. Nothing is kept if nobody talks within 20 seconds ("message cancelled"), or if the message is silent, under a second or over 60 seconds. A box holds up to 10 recordings; they're in `sounds/mail` and are deleted with their mail. A pause of more than a second ends the recording. Recordings stay on the node they were made on, like all mail.
+
+**Boxes 00 and 99** are for the repeater and the control operators. While the control operator login is on (`authkeeper.sh`), mail can only be sent from them by someone who is logged in, and A-D can only be sent from them. Anything else is answered "error". Anyone can still leave mail _for_ them, and read or clear them.
+
+The upgrade from 2.0.22 or earlier moves messages 0-8 to 1-9, with any you changed and the mail that is waiting. "Thank you" is gone. A message of your own in the old 9, or in slots 57-59, moves to a free slot from 51 to 56.
 
 Every action is read back, e.g. "message for W B 6 X Y Z from W A 6 A B C, thank you". Leaving the same mail twice keeps one copy. While anyone has mail, "messages for <callsign> ..." plays as a tail message (`MAILTAIL`). Mail older than `MAILRETAIN` days (default 7) is removed hourly.
 

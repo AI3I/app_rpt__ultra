@@ -51,11 +51,13 @@
 | 20-24 | custom/bulletin_board_1-5 | Bulletin board messages |
 | 25-29 | custom/demonstration_1-5 | Demonstration messages (`*54` + message + mailbox for the RC-850 demo tag; `*8325`-`*8329` alone); defaults in `lib/defaultmessages.txt` |
 | 30-39 | custom/emergency_autodial_0-9 | Emergency autodial |
-| 40-49 | custom/mailbox_0-9 | Predefined mailbox messages (`*51` leaves one, `*56` previews; see `mailkeeper.sh`); defaults in `lib/defaultmessages.txt` |
+| 40 | custom/mailbox_0 | Not used (`*51` message 0 is a recording) |
+| 41-49 | custom/mailbox_1-9 | Predefined mailbox messages (`*51` leaves one, `*56` previews; see `mailkeeper.sh`); defaults in `lib/defaultmessages.txt` |
 | 50 | rpt/litz_alert | LiTZ (Long Tone Zero) alert — **system sound, not writable** |
-| 51-59 | custom/available_51-59 | **AVAILABLE FOR CUSTOM USE** (freed in v2.0.5) |
+| 51-56 | custom/available_51-56 | **AVAILABLE FOR CUSTOM USE** (freed in v2.0.5) |
+| 57-59 | custom/mailbox_a-c | Mailbox messages A-C, for the repeater and the control operators |
 
-**v2.0.5 Change:** Slots 51-59 are now available for your custom messages! Weather alerts moved to 60-61, net messages moved to 96-99.
+**v2.0.5 Change:** Slots 51-56 are available for your custom messages! Weather alerts moved to 60-61, net messages moved to 96-99.
 
 ## 🌤️ WEATHER & SPACE WEATHER (60-69)
 

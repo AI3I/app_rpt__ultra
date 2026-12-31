@@ -35,7 +35,8 @@
 #    twin with an M in front (MC901=... for C901), run from schedule entries and
 #    macros ending in M (9001M).  There is no M on a keypad, and *50 only takes
 #    digits, so nobody can call them on the air.  *50 macros keep the normal
-#    commands, so they need a login for the locked ones.
+#    commands, so they need a login for the locked ones, except those written
+#    with an M (8001=*MC901#): those are open to everyone, locked or not.
 #
 #    USAGE (as root, except say):
 #      authkeeper.sh adduser <4-digit ID> [callsign]
@@ -95,6 +96,7 @@ NODEHEAD = "; Control Operator Login"
 CONTROLHEAD = "; Login Required"
 MACROHEAD = "; Scheduled Mode Changes"
 FNHEAD = "; For the Scheduler, Startup & LiTZ (they can't log in)"
+OPENHEAD = "; For Macros Open to Everyone"
 CONTROL = "functions-control"
 AUTOMATIC = ("startup_macro", "litzcmd", "lnkactmacro", "rptinactmacro")
 
@@ -183,6 +185,15 @@ if control[0]:
         add(functions, "\n".join(back).strip("\n").split("\n"))
     stanzas.remove(control)
 
+# ---- macros open to everyone use M twins too, whether the lock is on or not
+names = {key(l) for l in functions[1] if key(l)}
+drop(functions, lambda l: l == OPENHEAD or (key(l) or "")[:1] == "M" and key(l)[1:] in names)
+wanted = [c for l in macros[1] if re.fullmatch(r"\d+", key(l) or "") for c in re.findall(r"\*M([0-9A-D]+)", value(l))]
+opened = {}
+for l in functions[1]:
+    if key(l) in wanted:
+        opened.setdefault(key(l), rename(l, "M" + key(l), value(l)))
+
 # ---- lock: the control operator commands to [functions-control]
 if want == "lock":
     if not main[0] or not functions[0]:
@@ -245,9 +256,13 @@ if want == "lock":
     add(main, [NODEHEAD, entry("auth_users", users), entry("auth_timeout", timeout)])
     if need:
         add(functions, [FNHEAD, *(rename(l, "M" + k, value(l)) for k, l in commands.items() if k in need)])
+        for k in need:
+            opened.pop(k, None)
     stanzas.insert(stanzas.index(functions) + 1, [f"[{CONTROL}]", [CONTROLHEAD, *moved, ""]])
     if functions[1] and functions[1][-1].strip():
         functions[1].append("")
+if opened:
+    add(functions, [OPENHEAD, *opened.values()])
 
 out = "\n".join(l for name, lines in stanzas for l in ([name] if name else []) + lines) + "\n"
 sys.stdout.write(re.sub(r"\n+\Z", "\n", out))
@@ -356,6 +371,8 @@ disable)
 apply)
     if [[ -e "$FLAG" ]]; then
         [[ -n "$(user_ids)" ]] || log_error "Control operator commands are locked but $USERS has no users"
+        apply_locked
+    elif grep -qE '^[0-9]+[ \t]*=[^;]*\*M[0-9A-D]|^; For Macros Open to Everyone' "$RPTCONF"; then
         apply_locked
     fi
     ;;

@@ -50,7 +50,7 @@ ours() {
     fi
 }
 
-# RPT_ALINKS=2,508261TU,3009999TK: a count, then each node with its mode and
+# RPT_ALINKS=2,1998TU,3009999TK: a count, then each node with its mode and
 # whether it's keyed.  Listeners without a node number aren't links.
 links() {
     asterisk -rx "rpt show variables $MYNODE" |

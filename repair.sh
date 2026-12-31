@@ -540,7 +540,7 @@ check_script_files() {
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
         "linkkeeper.sh" "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
-        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
+        "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "warnkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
         "saymsg.sh" "autodialer.sh" "sigreport.sh" "rptop.sh"
     )
 
@@ -922,6 +922,7 @@ check_cron_jobs() {
 2-59/5 * * * * $INSTALL_BASE/bin/configkeeper.sh accounts >/dev/null 2>&1
 * * * * *      $INSTALL_BASE/bin/recordkeeper.sh    >/dev/null 2>&1
 15 * * * *     $INSTALL_BASE/bin/mailkeeper.sh purge >/dev/null 2>&1
+* * * * *      $INSTALL_BASE/bin/warnkeeper.sh check   >/dev/null 2>&1
 @reboot        sleep 90 && $INSTALL_BASE/bin/statekeeper.sh reassert >/dev/null 2>&1
 CRON
 crontab -u asterisk /tmp/crontab.$$
@@ -950,6 +951,7 @@ rm -f /tmp/crontab.$$"; then
         "configkeeper.sh accounts"
         "recordkeeper.sh"
         "mailkeeper.sh"
+        "warnkeeper.sh check"
         "statekeeper.sh reassert"
     )
 

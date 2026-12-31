@@ -6,6 +6,20 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ## [Unreleased]
 
+### Added
+- **Macros that need no login** — A macro written with an M, such as `8001=*MC901#`, runs a locked command for everyone, whether the login lock is on or not; `authkeeper.sh apply` sets up what it needs. Remove the macro to close it again. The example _rpt.conf_ has `8000` (`*CB`, back to normal), and day, night and net (`8001`-`8003`) commented out.
+- **Club members** — The page for asking for an account asks whether you're a club member. Administrators see the answer with the request, in the email about it and in the list of people.
+- **Record your own mail (`*51` + to + from + `0`)** — "transmit message for ... from ...", a beep, and the next transmission is the message: played back at once, and again when the box is read. Up to 60 seconds.
+- **Mail messages A to D** — "intruder alert node", "please check node", "please call a control operator" (slots 57-59) and "L I T Z emergency alert" (Long Tone Zero), only from box 00 (the repeater) or 99 (the control operators).
+- **Long Tone Zero leaves mail** — Every LiTZ alert is also left for box 99, with the node and time, so it isn't missed when nobody answers.
+- **Warnings for the control operators (`warnkeeper.sh`)** — The repeater leaves mail for box 99, on the node and its hub, and the hub emails the administrators: Long Tone Zero, too many wrong codes on the radio or account page, low power on a Raspberry Pi, a hot processor (`WARNTEMP`), a full disk (`WARNDISK`) and nodes that go silent (`WATCHNODES`).
+
+### Changed
+- **Mail messages 0-8 are 1-9 now** — 0 records instead, and "thank you" is gone. The upgrade moves your own messages and waiting mail along. Upgrade a hub's nodes together, or the numbers differ between them.
+- **Sending mail from box 00 or 99 needs the control operator login** — While it's on.
+- **Command mode's default courtesy tone is 66** — Two chords, the second one lower, instead of tone 49. Existing nodes keep what their `config.ini` has.
+- **How names are read on the air** — The page for autodialers and mailboxes now says this at the top: capital letters and numbers are read one by one, and lowercase words come from the male voice vocabulary.
+
 ---
 
 ## [2.0.22] - 2026-12-30
@@ -49,7 +63,7 @@ All notable changes to `app_rpt__ultra` are documented here.
 - **Accounts and lists reach child nodes in 5 minutes** — New cron job `configkeeper.sh accounts`; the hourly sync does the rest. It covers Allmon3 users, control operator logins, autodialers, mailboxes and emergency numbers.
 - **The account page reloads itself after signing someone out** — A page left open during an upgrade no longer meets a newer service.
 - **The authenticator's code is part of signing in** — Asked once, after the password, from anyone who has an authenticator, instead of before changes every 15 minutes.
-- **Mailboxes can have names** — `AI3I mobile` or `club` as well as a callsign, said like autodialer names: lowercase words from the vocabulary, the rest spelled.
+- **Mailboxes can have names** — `W1AW mobile` or `club` as well as a callsign, said like autodialer names: lowercase words from the vocabulary, the rest spelled.
 - **Administrators can assign mailboxes 00 and 99** — Control operators still can't change them, and new members still get a box from 01 to 98.
 - **Tidier buttons on the account page** — Links in an even grid, Save on the right, and Remove away from the rest.
 
