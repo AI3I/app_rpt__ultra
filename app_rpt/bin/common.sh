@@ -215,3 +215,18 @@ reload_app_rpt() {
 ast_play() {
     ast_cmd "rpt localplay $MYNODE $1"
 }
+
+# What to say for a mailbox, as saymsg.sh tokens, or nothing if the box isn't in
+# ${MAILBOX}.  Small letters make words ("AI3I mobile"); anything with a digit
+# is a callsign ("ai3i/m" -> "AI3I M").
+box_name() {
+    awk -v box="$1" '$1 == box {
+        $1 = ""; sub(/#.*/, ""); out = ""
+        n = split($0, w, " ")
+        for (i = 1; i <= n; i++) {
+            if (w[i] ~ /[0-9]/) w[i] = toupper(w[i])
+            gsub(/[^A-Za-z0-9]+/, " ", w[i]); out = out " " w[i]
+        }
+        gsub(/ +/, " ", out); gsub(/^ | $/, "", out); print out; exit
+    }' "$MAILBOX" 2>/dev/null || true
+}

@@ -65,7 +65,7 @@ fi
 # -c rather than a here-document: stdin is the request
 exec python3 -I -c "$(
     cat <<'PY'
-import base64, getpass, hashlib, hmac, json, os, pwd, queue, re, secrets, smtplib, socket
+import base64, getpass, grp, hashlib, hmac, json, os, pwd, queue, re, secrets, shutil, smtplib, socket
 import socketserver, ssl, struct, subprocess, sys, tempfile, threading, time
 from email.message import EmailMessage
 
@@ -82,6 +82,23 @@ def ask(req):
         s.connect(SOCK)
         s.sendall(json.dumps(req).encode() + b"\n")
         return json.loads(s.makefile().readline())
+
+
+# Reads or replaces a login's authorized_keys.  Always run as that login, never
+# as root, so nothing in its home folder can point root at another file.
+KEYFILE = r"""
+import os, sys
+os.umask(0o077)
+d = os.path.join(sys.argv[2], ".ssh"); p = os.path.realpath(os.path.join(d, "authorized_keys"))
+if sys.argv[1] == "read":
+    if os.path.exists(p):
+        with open(p, errors="replace") as f: sys.stdout.write(f.read(200000))
+else:
+    os.makedirs(d, 0o700, exist_ok=True)
+    with open(p + ".new", "w") as f:
+        f.write(sys.stdin.read()); f.flush(); os.fsync(f.fileno())
+    os.replace(p + ".new", p)
+"""
 
 
 # ---------------------------------------------------------------- web relay
@@ -187,7 +204,7 @@ def totp(secret, step):
 
 class Accounts:
     ALLMON, RADIO = "/etc/allmon3/users", "/etc/asterisk/rpt_auth.conf"
-    SESSION, VERIFIED = 12 * 3600, 15 * 60
+    SESSION = 12 * 3600
 
     def __init__(self):
         import argon2
@@ -454,9 +471,9 @@ class Accounts:
         who = self.radio()[0].get(s["call"])
         rank = LEVELS.index(a["level"])
         return {"call": s["call"], "name": a["name"], "email": a["email"], "phone": a.get("phone", ""), "level": a["level"], "rank": rank,
-                "radio": who and who[0], "node": NODE, "verified": s["verified"] > now() - self.VERIFIED,
+                "radio": who and who[0], "node": NODE, "verified": s["verified"],
                 "radio_error": a.get("radio_error"), "locked": os.path.exists(FLAG),
-                "box": next((k for k, v in self.boxes()[1].items() if v == s["call"]), None),
+                "box": self.boxof(s["call"], self.boxes()[1]),
                 "waiting": sum(x["status"] == "pending" for x in self.db.values()) if rank == 3 else 0}
 
     def session(self, token):
@@ -487,8 +504,8 @@ class Accounts:
             raise Refused("Unknown request.")
         if LEVELS.index(self.db[s["call"]]["level"]) < need:
             raise Refused("Your account can't do that.", "403 Forbidden")
-        if s["verified"] <= now() - self.VERIFIED:
-            raise Refused("Enter the code from your authenticator.", "403 Forbidden", verify=True)
+        if not s["verified"]:
+            raise Refused("Set up your authenticator first, or sign in again with its code.", "403 Forbidden", verify=True)
         with self.lock:
             return f(q, s["call"])
 
@@ -502,11 +519,21 @@ class Accounts:
             raise Refused("Wrong callsign or password.", "403 Forbidden")
         if a["status"] != "active":
             raise Refused("Your request is still waiting for an administrator.", "403 Forbidden")
+        verified = False
+        if call in self.radio()[0]:
+            given, setup = str(q.get("code") or ""), a.get("setup")
+            if not given:
+                raise Refused("Enter the code from your authenticator.", "403 Forbidden", code=True)
+            # A setup code gets someone with a lost phone in, but only to set up a new one
+            if not (setup and setup["until"] > now() and hmac.compare_digest(setup["code"], digest(plain(given)))):
+                if not self.checkcode(call, given):
+                    raise Refused("That code is wrong. Wait for the next one and try again.", "403 Forbidden", code=True)
+                verified = True
         t = secrets.token_urlsafe(32)
         with self.lock:
             self.tries.pop(("login", call, ip), None)
             self.sessions = {k: s for k, s in self.sessions.items() if s["seen"] > now() - self.SESSION}
-            s = self.sessions[digest(t)] = {"call": call, "seen": now(), "verified": 0}
+            s = self.sessions[digest(t)] = {"call": call, "seen": now(), "verified": verified}
             a["last"] = now()
             self.save()
         return self.me(s), f"ultra_account={t}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={self.SESSION}"
@@ -574,7 +601,7 @@ class Accounts:
 
     def my_boxes(self, q, s):
         """Everybody's mailbox, for everybody who is signed in: no email addresses or phone numbers"""
-        return {"boxes": [[k, v, self.db.get(v.split("/")[0], {}).get("name", "")] for k, v in sorted(self.boxes()[1].items())]}
+        return {"boxes": [[k, v, self.db.get(self.owner(v), {}).get("name", "")] for k, v in sorted(self.boxes()[1].items())]}
 
     def my_password(self, q, s):
         self.throttle(("login", s["call"]), 60, 900)
@@ -593,12 +620,6 @@ class Accounts:
         with self.lock:
             self.db[s["call"]].update(d)
             self.save()
-        return self.me(s)
-
-    def my_verify(self, q, s):
-        if not self.checkcode(s["call"], q.get("code")):
-            raise Refused("That code is wrong. Wait for the next one and try again.")
-        s["verified"] = now()
         return self.me(s)
 
     def my_enroll(self, q, s):
@@ -643,7 +664,7 @@ class Accounts:
             if call in who and who[call][0] != id or call not in who and id in ids:
                 raise Refused("Choose another ID.")
             del s["enroll"]
-            self.used[call], s["verified"] = step, now()
+            self.used[call], s["verified"] = step, True
             self.jobs.put((call, ["setuser", id, call], e["secret"] + "\n"))
             self.log("authenticator set up", call, f"ID {id}", call)
         return {"id": id}
@@ -689,12 +710,10 @@ class Accounts:
             if slot in new:
                 raise Refused(f"Slot {slot} is there twice.")
             if name == "mailboxes":
-                r[1] = r[1].upper()
-                if slot in ("00", "99") and old.get(slot, "").upper() != r[1]:
-                    raise Refused("Mailboxes 00 and 99 are reserved. Use 01 to 98.")
-                if not re.fullmatch(r"[A-Z0-9]{3,8}(/[A-Z0-9]{1,4})?", r[1]):
-                    raise Refused(f"Mailbox {slot} needs a callsign, such as W1AW or W1AW/M.")
-                if r[1] in new.values():
+                r[1] = self.boxname(r[1])
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9/ ]{0,39}", r[1]):
+                    raise Refused(f"Mailbox {slot} needs a callsign or a name, with only letters, digits and spaces.")
+                if r[1].upper() in [x.upper() for x in new.values()]:
                     raise Refused(f"{r[1]} has two mailboxes.")
             else:
                 r[1] = re.sub(r"[ ().+-]", "", r[1])
@@ -706,7 +725,9 @@ class Accounts:
                     raise Refused(f"Slot {slot} needs a name, with only letters, digits and spaces.")
             new[slot] = " ".join(r[1:])
         if name == "mailboxes":
-            for slot in self.waiting() & {k for k, v in old.items() if new.get(k) != v}:
+            if self.db[by]["level"] != "administrator" and any(self.boxname(old.get(k, "")) != new.get(k, "") for k in ("00", "99")):
+                raise Refused("Only administrators can change mailboxes 00 and 99. Use 01 to 98.", "403 Forbidden")
+            for slot in self.waiting() & {k for k, v in old.items() if new.get(k) != self.boxname(v)}:
                 raise Refused(f"Mailbox {slot} still has mail for {old[slot]}. Clear it on the radio with *53{slot} first.")
         # The name is said on the air before the call, so it must be sayable
         if name != "mailboxes":
@@ -752,7 +773,21 @@ class Accounts:
 
     def boxes(self):
         raw = self.readlist("mailboxes")
-        return raw, {x.split()[0]: x.split()[1].upper() for x in raw.splitlines() if re.match(r"\s*\d\d\s+\S", x)}
+        return raw, {x.split()[0]: self.boxname(x.split(None, 1)[1]) for x in raw.splitlines() if re.match(r"\s*\d\d\s+[^\s#]", x)}
+
+    @staticmethod
+    def boxname(s):
+        """As typed, but callsigns (anything with a digit) in capitals: small letters are said as words"""
+        return " ".join(w.upper() if re.search(r"\d", w) else w for w in s.split("#")[0].split())
+
+    @staticmethod
+    def owner(name):
+        """"AI3I", "AI3I mobile" and "AI3I/M" are all AI3I's"""
+        return re.split(r"[ /]", name)[0].upper()
+
+    @classmethod
+    def boxof(cls, call, boxes):
+        return next((k for k, v in sorted(boxes.items()) if v.upper() == call), None) or next((k for k, v in sorted(boxes.items()) if cls.owner(v) == call), None)
 
     def givebox(self, calls, by):
         """The lowest free mailbox for everyone in `calls` without one"""
@@ -761,7 +796,7 @@ class Accounts:
         busy = {k for k, t in self.freed().items() if t > now() - 8 * 86400} | self.waiting()
         new = dict(old)
         for call in calls:
-            if call not in new.values():
+            if not self.boxof(call, new):
                 box = next((b for b in ("%02d" % i for i in range(1, 99)) if b not in new and b not in busy), None)
                 if not box:
                     break
@@ -771,7 +806,7 @@ class Accounts:
 
     def dropbox(self, call, by):
         raw, old = self.boxes()
-        new = {k: v for k, v in old.items() if v != call}
+        new = {k: v for k, v in old.items() if self.owner(v) != call}
         if new != old:
             self.savelist("mailboxes", raw, old, new, by)
 
@@ -789,8 +824,8 @@ class Accounts:
 
     def admin_list(self, q, by):
         who = self.radio()[0]
-        boxes = {v: k for k, v in self.boxes()[1].items()}
-        return {"people": [{"call": c, "box": boxes.get(c), "radio": who.get(c, (None,))[0], "error": a.get("radio_error"),
+        boxes = self.boxes()[1]
+        return {"people": [{"call": c, "box": self.boxof(c, boxes), "radio": who.get(c, (None,))[0], "error": a.get("radio_error"),
                             **{k: a.get(k) for k in ("name", "email", "phone", "level", "status", "created", "last", "why")}}
                            for c, a in sorted(self.db.items())], "log": self.history(), "mail": bool(self.mailconf())}
 
@@ -802,11 +837,13 @@ class Accounts:
         if admins == [call] and level != "administrator":
             raise Refused(f"{call} is the only administrator. Make someone else one first.")
         rank = LEVELS.index(level)
+        gone = self.dropkeys(call, by) if rank < 3 else {}
         if rank < 2:
             self.unradio(call, by)
             a.pop("setup", None)
         old, a["level"], a["status"] = a["level"], level, "active"
         out = {"setup": self.give(a, "setup", 7 * 24)} if rank >= 2 and call not in self.radio()[0] else {}
+        out.update(gone)
         self.save()
         self.log("level", call, f"{old} to {level}", by)
         self.sync()
@@ -841,6 +878,7 @@ class Accounts:
             raise Refused("You can't remove yourself.")
         if a["level"] == "administrator" and sum(x["level"] == "administrator" for x in self.db.values()) == 1:
             raise Refused(f"{call} is the only administrator.")
+        gone = self.dropkeys(call, by)
         self.unradio(call, by)
         del self.db[call]
         self.signout(call)
@@ -848,7 +886,7 @@ class Accounts:
         self.log("removed", call, "", by)
         self.dropbox(call, by)
         self.sync([call])
-        return {}
+        return gone
 
     def admin_details_of(self, q, by):
         call, a = self.target(q)
@@ -884,6 +922,212 @@ class Accounts:
         self.save()
         self.log("setup code made", call, "", by)
         return {"code": c}
+
+    # ---- SSH keys: administrators only, for the login on this hub named after them
+
+    MARK = re.compile(r"\sultra-account-[0-9a-f]{8}\s*$")
+
+    @staticmethod
+    def unixlogin(call):
+        try:
+            u = pwd.getpwnam(call.lower())
+        except KeyError:
+            return None
+        return u if u.pw_uid >= 1000 and not u.pw_shell.endswith(("nologin", "false")) and os.path.isdir(u.pw_dir) else None
+
+    def keyfile(self, u, text=None):
+        r = subprocess.run(["python3", "-I", "-c", KEYFILE, "read" if text is None else "write", u.pw_dir], input=text or "", capture_output=True,
+                           text=True, timeout=20, user=u.pw_uid, group=u.pw_gid, extra_groups=[], cwd="/", env={"PATH": "/usr/bin:/bin"})
+        if r.returncode:
+            raise Refused(f"The key file of the login {u.pw_name} can't be used: {(r.stderr.strip().splitlines() or ['unknown error'])[-1][:120]}")
+        return r.stdout
+
+    def putkeys(self, call, keys):
+        """Make the keys from this page in the login's file exactly `keys`; other lines stay"""
+        u = self.unixlogin(call)
+        if not u:
+            if keys:
+                raise Refused(f"There is no login named {call.lower()} on this hub.")
+            return
+        old = self.keyfile(u)
+        lines = [x for x in old.splitlines() if not self.MARK.search(x)] + [f"{k['key']} {call} ultra-account-{k['id']}" for k in keys]
+        new = "".join(x + "\n" for x in lines)
+        if new != old:
+            self.keyfile(u, new)
+
+    def dropkeys(self, call, by):
+        """All keys added here, when someone stops being an administrator"""
+        a = self.db[call]
+        if not a.get("keys"):
+            return {}
+        try:
+            self.putkeys(call, [])
+        except (Refused, OSError, subprocess.SubprocessError) as x:
+            self.log("SSH keys NOT removed", call, str(x)[:120], by)
+            return {"warn": f"The SSH keys of {call} could NOT be removed. Remove them on the hub: ~{call.lower()}/.ssh/authorized_keys"}
+        a["keys"] = []
+        self.log("SSH keys removed", call, "", by)
+        return {}
+
+    @staticmethod
+    def fingerprint(key):
+        r = subprocess.run(["ssh-keygen", "-l", "-E", "sha256", "-f", "-"], input=key + "\n", capture_output=True, text=True, timeout=10)
+        m = re.match(r"(\d+) (SHA256:\S+) .*\((\S+)\)\s*$", r.stdout)
+        return (int(m[1]), m[2], m[3]) if m and not r.returncode else None
+
+    def admin_keys(self, q, by):
+        out = []
+        for call, a in sorted(self.db.items()):
+            if a["level"] != "administrator" or a["status"] != "active":
+                continue
+            u, other, error = self.unixlogin(call), [], None
+            try:
+                for x in self.keyfile(u).splitlines() if u else []:
+                    f = None if self.MARK.search(x) or not x.strip() or x.startswith("#") else self.fingerprint(x)
+                    if f:
+                        other.append({"fp": f[1], "type": f[2]})
+            except Refused as x:
+                error = str(x)
+            out.append({"call": call, "login": u and u.pw_name, "other": other, "error": error,
+                        "keys": [{k: v for k, v in x.items() if k != "key"} for x in a.get("keys", [])]})
+        return {"people": out, "logins": self.logins()}
+
+    def admin_addkey(self, q, by):
+        a, raw = self.db[by], str(q.get("key", "")).strip()
+        if "PRIVATE KEY" in raw or raw.startswith("PuTTY-User-Key-File"):
+            raise Refused("That is a PRIVATE key. Never paste it anywhere: make a new key pair, and paste the public one here.")
+        m = re.fullmatch(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(?:256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) +([A-Za-z0-9+/]+={0,2})(?: +[^\r\n]*)?", raw)
+        f = m and self.fingerprint(f"{m[1]} {m[2]}")
+        if not f:
+            raise Refused("That isn't a public key. Paste the whole line, starting with ssh-ed25519 or ssh-rsa.")
+        if m[1] == "ssh-rsa" and f[0] < 2048:
+            raise Refused("That key is too short. Make an ed25519 key instead.")
+        note = self.text(q.get("note"), 40, "The name")
+        if not note:
+            raise Refused("Give the key a name, such as \"laptop\".")
+        u = self.unixlogin(by)
+        if not u:
+            raise Refused(f"There is no login named {by.lower()} on this hub. Add it first.")
+        keys = a.setdefault("keys", [])
+        if any(k["fp"] == f[1] for k in keys) or m[2] in self.keyfile(u).split():
+            raise Refused("That key is already there.")
+        if len(keys) >= 5:
+            raise Refused("You have 5 keys. Remove one first.")
+        new = {"id": secrets.token_hex(4), "key": f"{m[1]} {m[2]}", "fp": f[1], "type": f[2], "note": note, "added": now()}
+        self.putkeys(by, keys + [new])
+        keys.append(new)
+        self.save()
+        self.log("SSH key added", by, f"{note} {f[1]}", by)
+        for x in self.db.values():
+            if x["level"] == "administrator" and x["status"] == "active":
+                self.mail(x["email"], f"{by} added an SSH key", f"{by} can now log in to {NODE} with this SSH key:\n\n    {note}\n    {f[1]}\n\nIf that wasn't {by}, remove it on the account page.")
+        return self.admin_keys(q, by)
+
+    def onekey(self, q):
+        call = self.callsign(q.get("call"))
+        for k in self.db.get(call, {}).get("keys", []):
+            if k["id"] == q.get("id"):
+                return call, self.db[call], k
+        raise Refused("That key isn't there any more.")
+
+    def admin_removekey(self, q, by):
+        call, a, k = self.onekey(q)
+        rest = [x for x in a["keys"] if x is not k]
+        self.putkeys(call, rest)
+        a["keys"] = rest
+        self.save()
+        self.log("SSH key removed", call, f"{k['note']} {k['fp']}", by)
+        return self.admin_keys(q, by)
+
+    # ---- the logins on this hub (not root or system accounts)
+
+    @staticmethod
+    def logins():
+        try:
+            sudo = grp.getgrnam("sudo").gr_mem
+        except KeyError:
+            sudo = []
+        with open("/etc/shadow") as f:
+            ends = {x.split(":")[0]: x.split(":")[7] for x in f if x.count(":") >= 8}
+        return [{"login": u.pw_name, "name": u.pw_gecos.split(",")[0], "sudo": u.pw_name in sudo,
+                 "off": bool(ends.get(u.pw_name)) and int(ends[u.pw_name]) * 86400 <= now()}
+                for u in sorted(pwd.getpwall(), key=lambda u: u.pw_name)
+                if 1000 <= u.pw_uid < 60000 and not u.pw_shell.endswith(("nologin", "false"))]
+
+    @staticmethod
+    def run(*cmd):
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        if r.returncode:
+            raise Refused(f"That didn't work: {(r.stderr.strip().splitlines() or [cmd[0]])[-1][:160]}")
+
+    def onelogin(self, q, by=None):
+        x = next((x for x in self.logins() if x["login"] == q.get("login")), None)
+        if not x:
+            raise Refused("There is no such login on this hub.")
+        if by and x["login"] == by.lower():
+            raise Refused("You can't do that to your own login.")
+        return x
+
+    def fullname(self, q):
+        name = self.text(q.get("name"), 60, "The name")
+        if not re.fullmatch(r"[\w .'()-]*", name):
+            raise Refused("The name can only have letters, digits, spaces and . ' ( ) -")
+        return name
+
+    def sudocode(self, q, by):
+        """Giving sudo takes a new code from the authenticator, also when signed in"""
+        if not q.get("code"):
+            raise Refused("Enter the code from your authenticator to give sudo.", "403 Forbidden", code=True)
+        if not self.checkcode(by, q.get("code")):
+            raise Refused("That code is wrong or was used already. Wait for the next one and try again.", "403 Forbidden", code=True)
+
+    def admin_addlogin(self, q, by):
+        login, name = str(q.get("login", "")).strip().lower(), self.fullname(q)
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", login):
+            raise Refused("A login is 2 to 31 small letters and digits, starting with a letter, such as w1aw.")
+        if login in [u.pw_name for u in pwd.getpwall()] + [g.gr_name for g in grp.getgrall()] or os.path.lexists(f"/home/{login}"):
+            raise Refused(f"{login} is already in use on this hub.")
+        if q.get("sudo"):
+            self.sudocode(q, by)
+        # No password: it can only be used with an SSH key
+        self.run("useradd", "-m", "-U", "-s", "/bin/bash", "-c", name, *(["-G", "sudo"] if q.get("sudo") else []), "--", login)
+        self.log("login added", login.upper(), "sudo" if q.get("sudo") else "", by)
+        return self.admin_keys(q, by)
+
+    def admin_setlogin(self, q, by):
+        sudo, off = bool(q.get("sudo")), bool(q.get("off"))
+        x, name = self.onelogin(q), self.fullname(q)
+        if (sudo, off) != (x["sudo"], x["off"]):
+            self.onelogin(q, by)
+        if sudo and not x["sudo"]:
+            self.sudocode(q, by)
+        if name != x["name"]:
+            self.run("usermod", "-c", name, "--", x["login"])
+        if sudo != x["sudo"]:
+            self.run("gpasswd", "-a" if sudo else "-d", x["login"], "sudo")
+        if off != x["off"]:
+            self.run("usermod", "-e", "1" if off else "", "--", x["login"])
+        if off or x["sudo"] and not sudo:
+            subprocess.run(["pkill", "-KILL", "-u", x["login"]], timeout=10)
+        self.log("login changed", x["login"].upper(), ", ".join(t for t, y in (("sudo", sudo), ("turned off", off)) if y), by)
+        return self.admin_keys(q, by)
+
+    def admin_removelogin(self, q, by):
+        x = self.onelogin(q, by)["login"]
+        home = pwd.getpwnam(x).pw_dir
+        self.run("usermod", "-e", "1", "--", x)
+        subprocess.run(["pkill", "-KILL", "-u", x], timeout=10)
+        time.sleep(0.5)
+        self.run("userdel", "--", x)
+        # Keep their files, out of reach of a later login that gets the same number
+        if os.path.isdir(home) and not os.path.islink(home) and os.path.dirname(home) == "/home":
+            os.makedirs(f"{DIR}/old-logins", 0o700, exist_ok=True)
+            shutil.move(home, f"{DIR}/old-logins/{x}-{now()}")
+        if self.db.get(x.upper(), {}).get("keys"):
+            self.db[x.upper()]["keys"] = []
+            self.save()
+        self.log("login removed", x.upper(), "", by)
+        return self.admin_keys(q, by)
 
     # ---- requests from root
 
@@ -983,6 +1227,8 @@ def cli():
         print(f"{p['call']:9}{p['level'] if p['status'] == 'active' else 'WAITING':15}{'*CA ' + p['radio'] if p['radio'] else '':10}{p['name']}")
     if "code" in a:
         print(f"{'Password' if CMD != 'setupcode' else 'Setup'} code: {a['code']}")
+    if "warn" in a:
+        print(a["warn"])
     if "setup" in a:
         print(f"Authenticator setup code: {a['setup']}")
     if CMD != "list":

@@ -60,7 +60,9 @@ sudo /opt/app_rpt/bin/accountkeeper.sh level <callsign> administrator    # if yo
 sudo /opt/app_rpt/bin/accountkeeper.sh add <callsign> administrator      # if you don't: prints a code to set a password
 ```
 
-Managing accounts and lists asks for your authenticator's code. The command prints a setup code for it if you have none. `accountkeeper.sh mail` sets up outgoing email, for approvals and password resets; without it, administrators pass on codes themselves.
+People with an authenticator enter its code when they sign in. Managing accounts and lists needs one; the command prints a setup code if you have none. After losing a phone, sign in with a new setup code (`accountkeeper.sh setupcode <callsign>`). `accountkeeper.sh mail` sets up outgoing email, for approvals and password resets; without it, administrators pass on codes themselves.
+
+**Hub logins and SSH keys** on the account page lets administrators log in to the hub over SSH. The key goes to the login named after their callsign in lower case, which an administrator can add on the same page; a key never opens `root`. If that login may use `sudo`, the key gives full control of the hub. Lowering someone's level or removing them removes the keys added on the page, but not keys set up on the hub itself, and doesn't end a session already open. Removing an account doesn't remove the login: turn that off or remove it on the same page, which also ends its sessions. A removed login's files go to `/var/lib/app_rpt__ultra-accounts/old-logins`.
 
 Don't use `allmon3-passwd` on the hub or its nodes for people with an account: the hub writes Allmon3's users. People in Allmon3's file without an account are left alone on the hub, and copied to its nodes with the rest. While a control operator is logged in to a node with `*CA`, that node accepts the locked commands from anyone who can send it commands, including Power Users in Allmon3.
 
@@ -124,7 +126,7 @@ The RC-850's demo prefix played the stored IDs, the time and the firmware level.
 |Call slot + demo tag|`*54` (below)|
 
 ### Mailboxes
-Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <callsign>`). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
+Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <name>`, such as `07 AI3I` or `08 AI3I mobile`; lowercase words are said as words, anything with a digit is spelled). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
 ```
 *51TTFFN        - Leave message N (slot 4N) for box TT from box FF
 *51TTFFNDDDD    - ...followed straight on by up to 11 digits

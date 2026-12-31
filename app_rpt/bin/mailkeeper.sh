@@ -19,7 +19,7 @@
 #
 
 #    PURPOSE:  Mailboxes, after the RC-850.  Everyone has a mailbox: a 2-digit
-#    box number (00-99) in ${MAILBOX} (mailboxes.txt, "<box> <callsign>").  Mail
+#    box number (00-99) in ${MAILBOX} (mailboxes.txt, "<box> <name>").  Mail
 #    is one of ten predefined messages, slots 40-49 (custom/mailbox_0 ..
 #    mailbox_9, programmed like any other message), left for one box from
 #    another, optionally followed by up to 11 digits ("call me at ... 5551212"),
@@ -56,12 +56,6 @@ touch "$MAILINDEX"
 msg_sound() { echo "custom/mailbox_$1"; }
 recorded() { [[ -s "$SOUNDS/$(msg_sound "$1").ulaw" ]]; }
 
-# Callsign for a box as saymsg.sh tokens ("AI3I/M" -> "AI3I M"), or nothing
-# if the box isn't listed.
-box_call() {
-    awk -v box="$1" '$1 == box { print toupper($2); exit }' "$MAILBOX" 2>/dev/null | tr '/' ' ' || true
-}
-
 # Mail lines in the current format only (older formats are ignored here and
 # dropped by the next purge).
 valid_mail() { awk '$1 ~ /^[0-9][0-9]$/ && $2 ~ /^[0-9][0-9]$/ && $3 ~ /^[0-9]$/ && $4 ~ /^[0-9]+$/' "$MAILINDEX"; }
@@ -80,7 +74,7 @@ fail() {
 
 require_box() {
     [[ "${1:-}" =~ ^[0-9]{2}$ ]] || fail "mailbox '${1:-}' is not two digits; nothing done"
-    [[ -n "$(box_call "$1")" ]] || fail "mailbox $1 is not in $MAILBOX; nothing done"
+    [[ -n "$(box_name "$1")" ]] || fail "mailbox $1 is not in $MAILBOX; nothing done"
 }
 
 # When mail was left, as tokens: "today|yesterday|<weekday> at <h> <mm> a_m|p_m".
@@ -105,7 +99,7 @@ when() {
 refresh() {
     local tokens="" box call
     while read -r box; do
-        call=$(box_call "$box")
+        call=$(box_name "$box")
         [[ -n "$call" ]] && tokens+=" , $call"
     done < <(valid_mail | sort -k4,4n | awk '!seen[$1]++ { print $1 }')
     if [[ -n "$tokens" ]]; then
@@ -129,8 +123,8 @@ leave)
     drop_lines "\$1 == \"$to\" && \$2 == \"$from\" && \$3 == \"$msg\" && \$5 == \"$digits\""
     echo "$to $from $msg $(date +%s)${digits:+ $digits}" >>"$MAILINDEX"
     refresh
-    log "Mailbox $to: message $((40 + msg))${digits:+ with $digits} left for $(box_call "$to") from $(box_call "$from")"
-    "$SAY" message for $(box_call "$to") from $(box_call "$from") , thank you
+    log "Mailbox $to: message $((40 + msg))${digits:+ with $digits} left for $(box_name "$to") from $(box_name "$from")"
+    "$SAY" message for $(box_name "$to") from $(box_name "$from") , thank you
     ;;
 read)
     require_box "${2:-}"
@@ -144,14 +138,14 @@ read)
         fi
         # A phone number with its area code is said in groups
         [[ ${#digits} -lt 10 ]] || digits=", $(group_number "$digits")"
-        tokens+=" , , from $(box_call "$from") , $(when "$epoch") , $(msg_sound "$msg") $digits"
+        tokens+=" , , from $(box_name "$from") , $(when "$epoch") , $(msg_sound "$msg") $digits"
         count=$((count + 1))
     done < <(valid_mail | awk -v box="$box" '$1 == box' | sort -k4,4n)
     if [[ $count -eq 0 ]]; then
-        "$SAY" $(box_call "$box") no messages
+        "$SAY" $(box_name "$box") no messages
     else
         [[ $count -eq 1 ]] && word=message || word=messages
-        "$SAY" $(box_call "$box") "$count" $word $tokens
+        "$SAY" $(box_name "$box") "$count" $word $tokens
     fi
     ;;
 clear)
@@ -160,12 +154,12 @@ clear)
     drop_lines "\$1 == \"$box\""
     refresh
     log "Mailbox $box: cleared"
-    "$SAY" $(box_call "$box") messages clear
+    "$SAY" $(box_name "$box") messages clear
     ;;
 list)
     tokens=""
     while read -r box; do
-        call=$(box_call "$box")
+        call=$(box_name "$box")
         [[ -n "$call" ]] && tokens+=" , $call"
     done < <(valid_mail | sort -k4,4n | awk '!seen[$1]++ { print $1 }')
     if [[ -n "$tokens" ]]; then

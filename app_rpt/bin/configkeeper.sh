@@ -118,57 +118,6 @@ pull_dir() {
     fi
 }
 
-# Auto-upgrade detection for child nodes
-# Only runs on child nodes (FETCHLOCAL=1) when AUTOUPGRADE=1.  The hub stages a
-# full copy of the release in ${BASEDIR}/src (upgrade.sh/install.sh do this);
-# upgrade.sh needs that tree, not just the util/ scripts.
-if [[ "${FETCHLOCAL:-0}" == "1" ]] && [[ "${AUTOUPGRADE:-0}" == "1" ]]; then
-    hub_version=$(sudo $ssh_cmd "${FETCHPOINT}" "cat ${BASEDIR}/VERSION" 2>/dev/null || echo "unknown")
-    local_version=$(cat "${BASEDIR}/VERSION" 2>/dev/null || echo "unknown")
-
-    if [[ "$hub_version" == "unknown" ]]; then
-        log_error "Could not read ${BASEDIR}/VERSION on ${FETCHPOINT}; auto-upgrade check skipped"
-    elif [[ "$local_version" != "unknown" ]] && [[ "$hub_version" != "$local_version" ]]; then
-        log "Hub version ($hub_version) differs from local ($local_version); auto-upgrading"
-        if ! sudo rsync -azr --delete -e "$ssh_cmd" "${FETCHPOINT}:${BASEDIR}/src/" "${BASEDIR}/src/"; then
-            log_error "Could not fetch ${BASEDIR}/src from ${FETCHPOINT} (run upgrade.sh on the hub to stage it); auto-upgrade skipped"
-            failures=$((failures + 1))
-        else
-            rc=0
-            sudo bash "${BASEDIR}/src/upgrade.sh" --force --auto-yes >>"$LOG_FILE" 2>&1 || rc=$?
-            if [[ $rc -eq 0 ]]; then
-                log "Auto-upgrade completed (v$local_version -> v$hub_version)"
-            else
-                log_error "Auto-upgrade v$local_version -> v$hub_version failed (upgrade.sh exit $rc); continuing with config sync"
-                failures=$((failures + 1))
-            fi
-        fi
-    fi
-fi
-
-# Configuration files: applied only when the hub copy has changed (see above)
-sudo mkdir -p "$STAGE"
-pull_config "${BACKUPDIR}/${MYNODE}/config.ini" "${BASEDIR}/config.ini"
-pull_config "${BACKUPDIR}/${MYNODE}/rpt.conf" /etc/asterisk/rpt.conf
-pull_config "${BACKUPDIR}/${MYNODE}/manager.conf" /etc/asterisk/manager.conf
-pull_config "${BACKUPDIR}/${MYNODE}/extensions.conf" /etc/asterisk/custom/extensions.conf
-if [[ -d /etc/allmon3 ]]; then
-    pull_config "${BACKUPDIR}/${MYNODE}/allmon3.ini" /etc/allmon3/allmon3.ini
-    # The command menu is optional: hubs only have one for a node if somebody made it
-    if sudo $ssh_cmd "$FETCHPOINT" "test -f '${BACKUPDIR}/${MYNODE}/web.ini'" 2>/dev/null; then
-        pull_config "${BACKUPDIR}/${MYNODE}/web.ini" /etc/allmon3/web.ini
-    fi
-fi
-
-# Update scripts from bin directory
-pull_dir "${BINDIR}" "${BINDIR}"
-
-# Update utility scripts (install, upgrade, repair, uninstall, migrate-lang)
-pull_dir "${UTILDIR}" "${UTILDIR}"
-
-# Emergency numbers (*9) are the hub's
-pull_file "${BASEDIR}/lib/emergency_autodialers.txt" "${BASEDIR}/lib/emergency_autodialers.txt"
-
 # Accounts, once the hub has them (accountkeeper.sh): Allmon3's users, the
 # control operator logins, and the autodialer and mailbox lists.  What this
 # node had is kept once as *.before-hub.
@@ -214,7 +163,76 @@ END
     fi
     return 0
 }
-pull_accounts
+
+# "configkeeper.sh accounts", every 5 minutes from cron: only the accounts and
+# the autodialer, mailbox and emergency lists.  Says nothing when the hub can't
+# be reached (the hourly run does), and leaves it to a run already under way.
+exec 9>"${BASEDIR}/lib/.accounts.lock"
+if [[ "${1:-}" == "accounts" ]]; then
+    flock -n 9 || exit 0
+    sudo $ssh_cmd "$FETCHPOINT" "test -d '${BACKUPDIR}/accounts'" 2>/dev/null || exit 0
+    pull_file "${BASEDIR}/lib/emergency_autodialers.txt" "${BASEDIR}/lib/emergency_autodialers.txt"
+    pull_accounts
+    [[ $failures -eq 0 ]]
+    exit
+fi
+
+# Auto-upgrade detection for child nodes
+# Only runs on child nodes (FETCHLOCAL=1) when AUTOUPGRADE=1.  The hub stages a
+# full copy of the release in ${BASEDIR}/src (upgrade.sh/install.sh do this);
+# upgrade.sh needs that tree, not just the util/ scripts.
+if [[ "${FETCHLOCAL:-0}" == "1" ]] && [[ "${AUTOUPGRADE:-0}" == "1" ]]; then
+    hub_version=$(sudo $ssh_cmd "${FETCHPOINT}" "cat ${BASEDIR}/VERSION" 2>/dev/null || echo "unknown")
+    local_version=$(cat "${BASEDIR}/VERSION" 2>/dev/null || echo "unknown")
+
+    if [[ "$hub_version" == "unknown" ]]; then
+        log_error "Could not read ${BASEDIR}/VERSION on ${FETCHPOINT}; auto-upgrade check skipped"
+    elif [[ "$local_version" != "unknown" ]] && [[ "$hub_version" != "$local_version" ]]; then
+        log "Hub version ($hub_version) differs from local ($local_version); auto-upgrading"
+        if ! sudo rsync -azr --delete -e "$ssh_cmd" "${FETCHPOINT}:${BASEDIR}/src/" "${BASEDIR}/src/"; then
+            log_error "Could not fetch ${BASEDIR}/src from ${FETCHPOINT} (run upgrade.sh on the hub to stage it); auto-upgrade skipped"
+            failures=$((failures + 1))
+        else
+            rc=0
+            sudo bash "${BASEDIR}/src/upgrade.sh" --force --auto-yes >>"$LOG_FILE" 2>&1 9>&- || rc=$?
+            if [[ $rc -eq 0 ]]; then
+                log "Auto-upgrade completed (v$local_version -> v$hub_version)"
+            else
+                log_error "Auto-upgrade v$local_version -> v$hub_version failed (upgrade.sh exit $rc); continuing with config sync"
+                failures=$((failures + 1))
+            fi
+        fi
+    fi
+fi
+
+# Configuration files: applied only when the hub copy has changed (see above)
+sudo mkdir -p "$STAGE"
+pull_config "${BACKUPDIR}/${MYNODE}/config.ini" "${BASEDIR}/config.ini"
+pull_config "${BACKUPDIR}/${MYNODE}/rpt.conf" /etc/asterisk/rpt.conf
+pull_config "${BACKUPDIR}/${MYNODE}/manager.conf" /etc/asterisk/manager.conf
+pull_config "${BACKUPDIR}/${MYNODE}/extensions.conf" /etc/asterisk/custom/extensions.conf
+if [[ -d /etc/allmon3 ]]; then
+    pull_config "${BACKUPDIR}/${MYNODE}/allmon3.ini" /etc/allmon3/allmon3.ini
+    # The command menu is optional: hubs only have one for a node if somebody made it
+    if sudo $ssh_cmd "$FETCHPOINT" "test -f '${BACKUPDIR}/${MYNODE}/web.ini'" 2>/dev/null; then
+        pull_config "${BACKUPDIR}/${MYNODE}/web.ini" /etc/allmon3/web.ini
+    fi
+fi
+
+# Update scripts from bin directory
+pull_dir "${BINDIR}" "${BINDIR}"
+
+# Update utility scripts (install, upgrade, repair, uninstall, migrate-lang)
+pull_dir "${UTILDIR}" "${UTILDIR}"
+
+# Emergency numbers (*9) are the hub's
+pull_file "${BASEDIR}/lib/emergency_autodialers.txt" "${BASEDIR}/lib/emergency_autodialers.txt"
+
+# Accounts and lists (see above); not at the same time as the 5-minute run
+if flock -w 120 9; then
+    pull_accounts
+fi
+exec 9>&-
 
 # Update sound files
 # SNDNODES normally lives inside SNDRPT (rpt/nodenames), which the SNDRPT

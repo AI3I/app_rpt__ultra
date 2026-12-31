@@ -875,6 +875,7 @@ install_crontab() {
 0 0 * * *      $DEST_DIR/bin/datekeeper.sh      >/dev/null 2>&1
 0 0 * * *      $DEST_DIR/bin/datadumper.sh      >/dev/null 2>&1
 3-59/10 * * * * $DEST_DIR/bin/datadumper.sh upload >/dev/null 2>&1
+2-59/5 * * * * $DEST_DIR/bin/configkeeper.sh accounts >/dev/null 2>&1
 * * * * *      $DEST_DIR/bin/recordkeeper.sh    >/dev/null 2>&1
 15 * * * *     $DEST_DIR/bin/mailkeeper.sh purge >/dev/null 2>&1
 @reboot        sleep 90 && $DEST_DIR/bin/statekeeper.sh reassert >/dev/null 2>&1

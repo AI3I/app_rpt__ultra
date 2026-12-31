@@ -32,13 +32,19 @@ button.alt,.go.alt{background:none;color:var(--accent)}button.bad{background:non
 .big{font:650 20px ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em;overflow-wrap:anywhere;user-select:all}
 .qr{background:#fff;padding:6px;border-radius:8px;width:230px;max-width:100%;display:block}
 .pair{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-bottom:14px}.pair>div{flex:1 1 260px}
+form.person label.box{margin:0}form.person .who{flex-basis:340px}
 .person{border-top:1px solid var(--line);padding:12px 0}.person:first-child{border-top:0;padding-top:0}.person .who{flex:1 1 240px;overflow-wrap:anywhere}.person select{width:auto;margin:0}
 .person details{margin-top:6px}summary{cursor:pointer;color:var(--accent);font-size:14.5px}
 .slot{display:grid;grid-template-columns:72px 1fr 1.3fr auto;gap:6px 8px;align-items:center;padding:5px 0}.slot input{margin:0;min-width:0}.slot .why{grid-column:1/-1;font-size:14px;color:var(--muted)}.slot .why.bad{color:var(--bad)}
 #Lmailboxes .slot{grid-template-columns:72px 1fr auto}@media (max-width:520px){.slot{grid-template-columns:60px 1fr auto}.slot input:nth-of-type(3){grid-column:1/-1;grid-row:2}#Lmailboxes .slot{grid-template-columns:60px 1fr auto}}
 .t{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 10px 8px 0;border-top:1px solid var(--line)}th{border:0;color:var(--muted);font-size:13px}
+code{font:13.5px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere}
 .log{font-size:14px;margin:0;padding:0;list-style:none}.log li{padding:5px 0;border-top:1px solid var(--line)}
 @media (min-width:960px){body{max-width:1240px;padding:0 28px 60px}#app:has(.card~.card){columns:2;column-gap:18px}.card{break-inside:avoid}#app>.row,.card.wide{column-span:all}#app:not(:has(.card~.card))>*{max-width:820px;margin-left:auto;margin-right:auto}#app:not(:has(.card~.card))>.narrow{max-width:440px}}
+h3{font-size:14px;margin:16px 0 8px;color:var(--muted)}.sync{max-width:none;color:var(--muted);font-size:14.5px;column-span:all}.nav{display:grid;grid-template-columns:1fr 1fr;gap:10px}.nav.out a{border-color:var(--line)}.nav.out a::after{content:"\2197";margin-left:7px}.nav>*{display:flex;align-items:center;justify-content:center;text-align:center;padding:12px 10px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}.bar .end{margin-left:auto;display:flex;gap:12px;align-items:center}
+.set{display:flex;gap:10px;align-items:center}.person .set select{width:236px;min-width:0}.set button{min-width:84px}.three{display:grid;gap:0 14px}
+@media (min-width:700px){.nav{grid-template-columns:repeat(4,1fr)}.three{grid-template-columns:repeat(3,1fr)}}@media (max-width:520px){.set{width:100%;flex-wrap:wrap}.person .set select{flex:1 1 100%}.set button{flex:1}}
 dl{margin:0;font-size:14.5px}dt{font-weight:600}dd{margin:0 0 8px;color:var(--muted)}
 </style>
 </head>
@@ -71,7 +77,7 @@ async function api(what, more = {}) {
     r = await fetch("/account-api", { method: "POST", headers: { "X-Account": "1", "Content-Type": "application/json" }, body: JSON.stringify({ do: what, ...more }) });
     a = await r.json();
   } catch { throw new Error("The server didn't answer. Try again in a minute."); }
-  if (!r.ok) { const e = new Error(a.error || "Something went wrong."); e.status = r.status; e.verify = a.verify; throw e; }
+  if (!r.ok) { const e = new Error(a.error || "Something went wrong."); e.status = r.status; e.verify = a.verify; e.code = a.code; throw e; }
   return a;
 }
 // Allmon3 has its own session; not being let in there is normal for a guest
@@ -93,7 +99,7 @@ function show(html, acts) {
     const b = el.tagName === "FORM" ? el.querySelector("button:not([type=button])") : el;
     b.disabled = true; say("");
     try { await f(el.tagName === "FORM" ? Object.fromEntries(new FormData(el)) : el.dataset, el); }
-    catch (e) { if (e.status === 401) { me = null; signin(); say("You were signed out. Sign in again.", true); } else if (e.verify) { me.verified = false; verify(home); say(e.message, true); } else say(e.message, true); }
+    catch (e) { if (e.status === 401 && me) { try { sessionStorage.setItem("out", "1"); } catch { } location.reload(); } else if (e.status === 401) { signin(); say("Sign in again.", true); } else if (e.verify) { me.verified = false; verify(); } else say(e.message, true); }
     b.disabled = false;
   };
   for (const el of app.querySelectorAll("[data-act]")) el.addEventListener(el.tagName === "FORM" ? "submit" : "click", run(el, acts[el.dataset.act]));
@@ -105,7 +111,19 @@ function signin() {
     <div class="row"><button>Sign in</button></div>
     <p class="muted" style="margin-top:12px">One sign-in for this page, Allmon3, recordings and the manual.</p>
     <div class="row"><button type="button" class="link" data-act="register">Ask for an account</button><button type="button" class="link" data-act="forgot">Forgot password</button></div></form>`,
-    { go: async f => { me = await api("login", f); await allmon(me.call, f.password); localStorage.setItem("rec.signed", me.rank >= 2 ? "1" : "0"); next(); }, register, forgot });
+    { go: async f => { try { await enter(f); } catch (e) { if (!e.code) throw e; signcode(f); } }, register, forgot });
+}
+async function enter(f) {
+  me = await api("login", f);
+  await allmon(me.call, f.password); localStorage.setItem("rec.signed", me.rank >= 2 ? "1" : "0"); next();
+}
+function signcode(f) {
+  show(`<form class="card narrow" data-act="go"><h2>Enter your code</h2>
+    ${field("code", "6-digit code from your authenticator", CODE.replace('maxlength="7"', 'maxlength="11"').replace('inputmode="numeric" ', ""))}
+    <div class="row"><button>Sign in</button><button type="button" class="link" data-act="back">Back</button></div>
+    <p class="muted" style="margin-top:12px">Lost your phone? Ask an administrator for a setup code and enter it here.</p></form>`,
+    { go: c => enter({ ...f, code: c.code }), back: signin });
+  app.querySelector("input").focus();
 }
 function next() {
   const to = { recordings: "/recordings/", allmon3: "/allmon3/", user: "/manual/user.html", control: "/manual/control.html" }[new URLSearchParams(location.search).get("next")];
@@ -141,15 +159,13 @@ function home() {
     : `<p>Set up an authenticator app to use the locked control codes on the radio${r === 3 ? " and to manage accounts" : ""}.</p>
       <form data-act="enroll">${field("code", "Setup code", 'class="up" autocomplete="off" spellcheck="false" required', "From an administrator")}<button>Set up</button></form>`}</section>`;
   show(`<section class="card wide"><h2>${me.name ? `Hello, ${esc(me.name)}` : "Hello"}</h2><p class="muted">${esc(LEVELS[me.level][2])}</p>
-    <div class="row"><a class="go" href="/allmon3/">Allmon3</a><a class="go alt" href="/recordings/">Recordings</a><a class="go alt" href="/manual/user.html">Repeater manual</a>${r >= 2 ? '<a class="go alt" href="/manual/control.html">Control operator manual</a>' : ""}
-    <button class="alt" data-act="boxes">Mailbox directory</button>
-    ${r >= 2 ? '<button class="alt" data-act="lists">Autodialers and mailboxes</button>' : ""}
-    ${r === 3 ? `<button class="alt" data-act="admin">Manage accounts${me.waiting ? ` (${me.waiting} waiting)` : ""}</button>` : ""}</div>
+    <h3>On this page</h3><div class="nav"><button class="alt" data-act="boxes">Mailbox directory</button>${r >= 2 ? '<button class="alt" data-act="lists">Autodialers and mailboxes</button>' : ""}${r === 3 ? `<button class="alt" data-act="admin">Manage accounts${me.waiting ? ` (${me.waiting} waiting)` : ""}</button><button class="alt" data-act="keys">Hub logins and SSH keys</button>` : ""}</div>
+    <h3>Other pages</h3><div class="nav out"><a class="go alt" href="/allmon3/">Allmon3</a><a class="go alt" href="/recordings/">Recordings</a><a class="go alt" href="/manual/user.html">Repeater manual</a>${r >= 2 ? '<a class="go alt" href="/manual/control.html">Control operator manual</a>' : ""}</div>
     ${me.box ? `<p class="muted" style="margin:12px 0 0">Your mailbox is <b>${esc(me.box)}</b>. On the radio, <b>*52${esc(me.box)}</b> reads your mail and <b>*53${esc(me.box)}</b> clears it.</p>` : ""}</section>
     ${radio}
     <section class="card"><h2>Password</h2><form data-act="password"><input hidden autocomplete="username" value="${esc(me.call)}">${field("old", "Current password", 'type="password" autocomplete="current-password" required')}${field("password", "New password", NEWPW, "At least 10 characters")}<button>Change password</button></form></section>
     <section class="card"><h2>Your details</h2>${r < 2 && !(me.name && me.email && me.phone) ? '<p class="note">Please fill in what is missing.</p>' : ""}<form data-act="details">${field("name", "Name", `autocomplete="name" maxlength="60" value="${esc(me.name)}" ${r < 2 ? "required" : ""}`)}${field("email", "Email", `type="email" autocomplete="email" maxlength="120" value="${esc(me.email)}" ${r < 2 ? "required" : ""}`, "For password resets")}${field("phone", "Phone", `${PHONE} value="${esc(me.phone)}" ${r < 2 ? "required" : ""}`)}${field("old", "Current password", 'type="password" autocomplete="current-password" required')}<button>Save</button></form></section>`,
-    { admin, boxes, lists: () => lists(), enroll: async f => enroll(await api("enroll", f)),
+    { admin, boxes, keys, lists: () => lists(), enroll: async f => enroll(await api("enroll", f)),
       password: async f => { await api("password", f); await allmon(me.call, f.password); home(); say("Your password is changed, here and in Allmon3."); },
       details: async f => { me = await api("details", f); home(); say("Saved."); } });
 }
@@ -164,7 +180,7 @@ function enroll(k) {
     <form data-act="done">${field("id", "Your 4-digit radio ID", `class="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required value="${esc(k.id)}" ${k.fixed ? "readonly" : ""}`, k.fixed ? "Stays the same" : "Keep this one or choose your own")}
     ${field("code", "6-digit code the app shows now", CODE)}<div class="row"><button>Finish</button><button type="button" class="link" data-act="back">Cancel</button></div></form></section>`,
     { copy: async () => { await navigator.clipboard.writeText(k.secret); say("Key copied. Clear your clipboard when you're done."); },
-      done: async f => { const a = await api("enrolled", f); me = await api("me"); me.radio = a.id; home(); say(`Done. Your ID is ${a.id}. The hub accepts it once nobody is talking, and its other nodes within about an hour.`); }, back: home });
+      done: async f => { const a = await api("enrolled", f); me = await api("me"); me.radio = a.id; home(); say(`Done. Your ID is ${a.id}. The hub accepts it once nobody is talking, and its other nodes in about 5 minutes.`); }, back: home });
 }
 
 async function boxes() {
@@ -172,31 +188,63 @@ async function boxes() {
   show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>
     <section class="card"><h2>Mailbox directory</h2><p>To leave a message on the radio, press <b>*51</b>, their box, ${mine ? `your box (<b>${esc(mine)}</b>)` : "your box"} and a message number, such as 0 for "Please call me". The <a href="/manual/user.html#mail">manual</a> has the list.</p>
     ${mine ? "" : '<p class="note">You don\'t have a mailbox. Ask a control operator for one.</p>'}
-    ${d.length ? `<label>Find <small>Callsign, name or box</small><input id="find" autocomplete="off"></label><div class="t"><table><thead><tr><th>Box</th><th>Callsign</th><th>Name</th>${mine ? "<th>\"Please call me\"</th>" : ""}</tr></thead><tbody>${d.map(b => `<tr><td><b>${esc(b[0])}</b></td><td>${esc(b[1])}</td><td>${esc(b[2])}</td>${mine ? `<td>${b[0] === mine ? "You" : `<b>*51${esc(b[0])}${esc(mine)}0</b>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : "<p>No mailboxes yet.</p>"}</section>`, { back: home });
+    ${d.length ? `<label>Find <small>Callsign, name or box</small><input id="find" autocomplete="off"></label><div class="t"><table><thead><tr><th>Box</th><th>For</th><th>Name</th>${mine ? "<th>\"Please call me\"</th>" : ""}</tr></thead><tbody>${d.map(b => `<tr><td><b>${esc(b[0])}</b></td><td>${esc(b[1])}</td><td>${esc(b[2])}</td>${mine ? `<td>${b[0] === mine ? "You" : `<b>*51${esc(b[0])}${esc(mine)}0</b>`}</td>` : ""}</tr>`).join("")}</tbody></table></div>` : "<p>No mailboxes yet.</p>"}</section>`, { back: home });
   if ($("find")) $("find").oninput = e => { for (const tr of app.querySelectorAll("tbody tr")) tr.hidden = !tr.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase()); };
 }
 
-function verify(then) {
-    if (!me.radio) { home(); say("Set up your authenticator first. You need its code for this.", true); return; }
-    show(`<form class="card narrow" data-act="go"><h2>Confirm it's you</h2><p class="muted">Enter the code your authenticator shows for ID ${esc(me.radio)}. It lasts 15 minutes.</p>${field("code", "6-digit code", CODE)}<div class="row"><button>Continue</button><button type="button" class="link" data-act="back">Back</button></div></form>`,
-      { go: async f => { me = await api("verify", f); await then(); }, back: home });
+// Giving sudo needs a new code, also when signed in
+async function withcode(what, q, done) {
+  try { await api(what, q); } catch (e) {
+    if (!e.code || q.code) throw e;
+    show(`<form class="card narrow" data-act="go"><h2>Give sudo to ${esc(q.login.toLowerCase())}</h2><p>They will be able to do anything on this hub.</p>${field("code", "6-digit code from your authenticator", CODE)}
+      <div class="row"><button>Give sudo</button><button type="button" class="link" data-act="back">Cancel</button></div></form>`,
+      { go: c => withcode(what, { ...q, code: c.code }, done), back: keys });
+    app.querySelector("input").focus(); return;
+  }
+  await keys(); say(done);
+}
+async function keys() {
+  if (!me.verified) return verify();
+  const all = await api("keys"), d = all.people, mine = d.find(p => p.call === me.call);
+  const one = (p, k) => `<div class="person"><div class="row"><div class="who"><b>${esc(k.note)}</b><br><span class="muted">${esc(k.type)} · added ${when(k.added)}<br><code>${esc(k.fp)}</code></span></div>
+    <div class="set"><button class="bad" data-act="del" data-call="${esc(p.call)}" data-id="${k.id}">Remove</button></div></div></div>`;
+  const list = p => (p.error ? `<p class="note">${esc(p.error)}</p>` : "") + p.keys.map(k => one(p, k)).join("") + p.other.map(k => `<div class="person"><span class="muted">${esc(k.type)} · set up on the hub itself, so it can only be removed there<br><code>${esc(k.fp)}</code></span></div>`).join("") || '<p class="muted">No keys.</p>';
+  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>
+    <section class="card wide"><h2>Your SSH keys</h2><p class="note">An SSH key gives full control of this hub.</p>${mine.login ? `<p>Log in with <b>ssh ${esc(mine.login)}@${esc(location.hostname)}</b>.</p>` : `<p>This hub has no login named <b>${esc(me.call.toLowerCase())}</b>, so you can't add a key yet. Add the login below first.</p>`}${list(mine)}</section>
+    ${mine.login ? `<section class="card wide"><h2>Add a key</h2><p class="muted">Paste your <b>public</b> key: the one line in the file ending in .pub, or the box at the top of PuTTYgen. Never paste a private key.</p><form data-act="add">${field("note", "Name", 'maxlength="40" required autocomplete="off"', "Such as laptop")}<label>Public key<textarea name="key" rows="4" required spellcheck="false" autocomplete="off" placeholder="ssh-ed25519 AAAA..."></textarea></label><button>Add key</button></form></section>` : ""}
+    ${d.filter(p => p !== mine).map(p => `<section class="card wide"><h2>${esc(p.call)}</h2>${p.login ? "" : "<p class=\"muted\">No login on this hub.</p>"}${list(p)}</section>`).join("")}
+    <section class="card wide"><h2>Logins on this hub</h2><p class="muted">For people who work on the hub itself. A new login has no password, so it needs an SSH key. sudo lets a login do anything on the hub.</p>
+      ${all.logins.map(l => { const own = l.login === me.call.toLowerCase(); return `<form class="person" data-act="setlogin"><input type="hidden" name="login" value="${esc(l.login)}"><div class="row"><div class="who"><b>${esc(l.login)}</b>${own ? ' <span class="muted">(you)</span>' : ""}${l.off ? ' <span style="color:var(--bad)">Turned off</span>' : ""}<input name="name" aria-label="Name" placeholder="Name" maxlength="60" value="${esc(l.name)}"></div>
+        <label class="box"><input type="checkbox" name="sudo" ${l.sudo ? "checked" : ""} ${own ? "disabled" : ""}>sudo (full control)</label><label class="box"><input type="checkbox" name="off" ${l.off ? "checked" : ""} ${own ? "disabled" : ""}>Turned off</label>
+        <div class="set"><button class="alt">Save</button>${own ? "" : `<button type="button" class="bad" data-act="droplogin" data-login="${esc(l.login)}">Remove</button>`}</div></div></form>`; }).join("")}</section>
+    <section class="card wide"><h2>Add a login</h2><form data-act="addlogin"><div class="three">${field("login", "Login", 'maxlength="31" required autocomplete="off" autocapitalize="none" spellcheck="false"', "Their callsign, in small letters")}${field("name", "Name", 'maxlength="60" autocomplete="off"')}</div><label class="box"><input type="checkbox" name="sudo">sudo (full control)</label><button>Add login</button></form></section>`,
+    { back: async () => { me = await api("me"); home(); },
+      addlogin: f => withcode("addlogin", { ...f, sudo: !!f.sudo }, `${f.login.toLowerCase()} was added.`),
+      setlogin: async f => { const l = all.logins.find(l => l.login === f.login), own = f.login === me.call.toLowerCase(); await withcode("setlogin", { ...f, sudo: own ? l.sudo : !!f.sudo, off: own ? l.off : !!f.off }, `${f.login} was saved.`); },
+      droplogin: twice(async x => { await api("removelogin", { login: x.login }); await keys(); say(`${x.login} was removed. Its files are kept on the hub.`); }),
+      add: async f => { await api("addkey", f); await keys(); say("The key is added. You can log in with it now."); },
+      del: twice(async x => { await api("removekey", { call: x.call, id: x.id }); await keys(); say("The key is removed. Anyone already logged in with it stays logged in."); }) });
+}
+
+function verify() {
+  home(); say(me.radio ? "Sign out, then sign in again with your authenticator's code." : "Set up your authenticator first, under Radio login.", true);
 }
 
 const LISTS = {
-  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first." },
-  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "One box for each callsign, 01 to 98. Club members get one when they are approved." },
-  emergency_autodialers: { title: "Emergency numbers", slot: 2, one: "emergency number", help: "On the radio, <b>*9</b> and the slot calls the number. <b>Never call these to test them.</b>" } };
+  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first. In names, small letters make words, such as <b>mobile</b>. Capitals and digits are read one by one, such as <b>AI3I</b>. A word the repeater doesn't know is spelled out." },
+  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "Boxes 01 to 98 are for callsigns or names, such as <b>AI3I mobile</b> or <b>club</b>. Club members get one when they are approved. Administrators can also use 00 and 99. Names are read the same way as for autodialers." },
+  emergency_autodialers: { title: "Emergency numbers", slot: 2, one: "emergency number", help: "On the radio, <b>*9</b> and the slot calls the number. <b>Never call these to test them.</b> Names are read the same way as for autodialers." } };
 async function lists() {
-  if (!me.verified) return verify(lists);
+  if (!me.verified) return verify();
   const d = await api("lists"), box = n => n === "mailboxes", may = n => !n.startsWith("emergency") || me.rank === 3;
   const line = (n, r) => { const L = LISTS[n], ro = may(n) ? "" : "readonly";
-    return `<div class="slot"><input aria-label="Slot" inputmode="numeric" maxlength="${L.slot}" value="${esc(r[0])}" ${ro}>${box(n) ? "" : `<input aria-label="Phone number" type="tel" placeholder="Phone number" value="${esc(r[1])}" ${ro}>`}<input aria-label="${box(n) ? "Callsign" : "Name"}" ${box(n) ? 'class="up" placeholder="Callsign"' : 'placeholder="Name to say, like W1AW mobile"'} value="${esc(r[box(n) ? 1 : 2])}" ${ro}>${ro ? "" : '<button type="button" class="link del">Delete</button>'}<div class="why" hidden></div></div>`; };
-  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>` + Object.keys(LISTS).map(n => { const L = LISTS[n];
+    return `<div class="slot"><input aria-label="Slot" inputmode="numeric" maxlength="${L.slot}" value="${esc(r[0])}" ${ro}>${box(n) ? "" : `<input aria-label="Phone number" type="tel" placeholder="Phone number" value="${esc(r[1])}" ${ro}>`}<input aria-label="${box(n) ? "Callsign or name" : "Name"}" ${box(n) ? 'placeholder="Callsign or name"' : 'placeholder="Name to say, like W1AW mobile"'} value="${esc(r[box(n) ? 1 : 2])}" ${ro}>${ro ? "" : '<button type="button" class="link del">Delete</button>'}<div class="why" hidden></div></div>`; };
+  show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div><p class="sync">Changes work on this hub as soon as you save. Its other nodes get them in about 5 minutes, or when they are next online, and lose any lists of their own.</p>` + Object.keys(LISTS).map(n => { const L = LISTS[n];
     return `<section class="card" id="L${n}"><h2>${L.title}</h2><p class="muted">${L.help}${may(n) ? "" : " Only administrators can change these."}</p><div class="slots">${d[n].rows.map(r => line(n, r)).join("")}</div>
-      ${may(n) ? `<div class="row" style="margin-top:12px"><button type="button" class="alt add">Add ${/^[aeiou]/.test(L.one) ? "an" : "a"} ${L.one}</button><button data-act="save" data-name="${n}">Save</button>${box(n) ? '<button class="alt" data-act="give">Give every member a box</button>' : ""}<span class="muted state"></span></div>` : ""}</section>`; }).join("") +
-    `<p class="muted">Autodialers and mailboxes reach the other nodes within about an hour of the first change saved here. That replaces the lists they have now.</p>`,
+      ${may(n) ? `<div class="bar"><button type="button" class="alt add">Add ${/^[aeiou]/.test(L.one) ? "an" : "a"} ${L.one}</button>${box(n) ? '<button type="button" class="alt" data-act="give">Give every member a box</button>' : ""}<span class="end"><span class="muted state"></span><button data-act="save" data-name="${n}">Save</button></span></div>` : ""}</section>`; }).join("") +
+    `<p class="muted">Emergency numbers are the same on every node.</p>`,
     { back: home, give: async () => { await api("giveboxes"); await lists(); say("Everyone who is a Power User or above has a mailbox."); },
-      save: async x => { const rows = read(x.name), bad = check(x.name); if (bad) throw new Error("Fix the lines marked in red first."); await api("savelist", { name: x.name, seen: d[x.name].seen, rows }); await lists(); say(`${LISTS[x.name].title} saved.`); } });
+      save: async x => { const rows = read(x.name), bad = check(x.name); if (bad) throw new Error("Fix the lines marked in red first."); await api("savelist", { name: x.name, seen: d[x.name].seen, rows }); await lists(); say(`${LISTS[x.name].title} saved. They work on this hub now, and on its other nodes in about 5 minutes.`); } });
   const sec = n => $("L" + n), read = n => [...sec(n).querySelectorAll(".slot")].map(s => [...s.querySelectorAll("input")].map(i => i.value.trim()));
   // Marks mistakes while typing; the server checks everything again
   function check(n) {
@@ -207,7 +255,7 @@ async function lists() {
       const digits = v => v.replace(/\D/g, ""), up = v => v.toUpperCase();
       if (!new RegExp(`^\\d{${LISTS[n].slot}}$`).test(r[0])) why = `The slot must be ${LISTS[n].slot} digits.`;
       else if (same(0) >= 0) why = `Slot ${r[0]} is used twice.`;
-      else if (box(n)) { if (/^(00|99)$/.test(r[0]) && !d[n].rows.some(o => o[0] === r[0] && up(o[1]) === up(r[1]))) why = "00 and 99 are reserved. Use 01 to 98."; else if (!r[1]) why = "Enter a callsign."; else if (same(1, up) >= 0) why = `${up(r[1])} has two mailboxes.`; }
+      else if (box(n)) { if (me.rank < 3 && /^(00|99)$/.test(r[0]) && !d[n].rows.some(o => o[0] === r[0] && up(o[1]) === up(r[1]))) why = "Only administrators can change 00 and 99. Use 01 to 98."; else if (!r[1]) why = "Enter a callsign or a name."; else if (same(1, up) >= 0) why = `${r[1]} has two mailboxes.`; }
       else if (digits(r[1]).length < 7) why = "Enter a phone number of at least 7 digits.";
       else if (!r[2]) why = "Enter a name.";
       else if (same(1, digits) >= 0) warn = `Same number as slot ${rows[same(1, digits)][0]}. That's allowed.`;
@@ -230,23 +278,22 @@ async function lists() {
 }
 
 async function admin() {
-  if (!me.verified) return verify(admin);
+  if (!me.verified) return verify();
   const d = await api("list"), wait = d.people.filter(p => p.status === "pending"), rest = d.people.filter(p => p.status !== "pending");
   const pick = (l, id) => `<select aria-label="Level for ${id}">${Object.keys(LEVELS).map(k => `<option value="${k}" ${k === l ? "selected" : ""}>${name(k)}</option>`).join("")}</select>`;
   const who = p => `<b>${esc(p.call)}</b> ${esc(p.name)}<br><span class="muted">${p.email ? esc(p.email) : "No email"} · ${p.phone ? esc(p.phone) : "No phone"}</span>`;
   const by = l => l[4] ? ` by ${esc(l[4])}` : "";
-  const code = (a, call) => { let s = []; if (a.setup) s.push(`Give ${call} this authenticator setup code: ${a.setup} (works once, for 7 days).`); if (a.code) s.push(`Give ${call} this code: ${a.code} (works once).`); return s.join(" "); };
+  const code = (a, call) => { let s = a.warn ? [a.warn] : []; if (a.setup) s.push(`Give ${call} this authenticator setup code: ${a.setup} (works once, for 7 days).`); if (a.code) s.push(`Give ${call} this code: ${a.code} (works once).`); return s.join(" "); };
   const again = async (text, bad) => { me = await api("me"); await admin(); say(text, bad); };
   const level = el => el.closest(".person").querySelector("select").value;
   show(`<div class="row" style="margin-bottom:12px"><button class="link" data-act="back">Back to my account</button></div>
-    ${wait.length ? `<section class="card wide"><h2>Waiting for approval</h2>${wait.map(p => `<div class="person"><div class="row"><div class="who">${who(p)}<br><span class="muted">Asked ${when(p.created)}</span>${p.why ? `<br>"${esc(p.why)}"` : ""}</div>${pick("user", esc(p.call))}
-      <div class="row"><button data-act="approve" data-call="${esc(p.call)}">Approve</button><button class="bad" data-act="deny" data-call="${esc(p.call)}">Deny</button></div></div></div>`).join("")}</section>` : ""}
-    <section class="card wide"><h2>People</h2>${rest.map(p => `<div class="person"><div class="row"><div class="who">${who(p)}<br><span class="muted">Last signed in: ${when(p.last)}${p.radio ? ` · Radio ID ${esc(p.radio)}` : ""}${p.box ? ` · Mailbox ${esc(p.box)}` : ""}</span>${p.error ? `<br><span style="color:var(--bad)">Radio login: ${esc(p.error)}</span>` : ""}</div>${pick(p.level, esc(p.call))}<button class="alt" data-act="level" data-call="${esc(p.call)}">Save</button></div>
-      <details><summary>More</summary><div class="row" style="margin-top:8px"><button class="alt" data-act="resetcode" data-call="${esc(p.call)}">Password code</button>${p.level === "operator" || p.level === "administrator" ? `<button class="alt" data-act="setupcode" data-call="${esc(p.call)}">Authenticator code</button>` : ""}
-      ${p.call === me.call ? "" : `<button class="bad" data-act="remove" data-call="${esc(p.call)}">Remove</button>`}</div>
-      <form data-act="details" style="margin-top:14px"><input type="hidden" name="call" value="${esc(p.call)}">${field("name", "Name", `maxlength="60" value="${esc(p.name)}"`)}${field("email", "Email", `type="email" maxlength="120" value="${esc(p.email)}"`)}${field("phone", "Phone", `type="tel" maxlength="30" value="${esc(p.phone)}"`)}<button class="alt">Save details</button></form></details></div>`).join("")}</section>
+    ${wait.length ? `<section class="card wide"><h2>Waiting for approval</h2>${wait.map(p => `<div class="person"><div class="row"><div class="who">${who(p)}<br><span class="muted">Asked ${when(p.created)}</span>${p.why ? `<br>"${esc(p.why)}"` : ""}</div><div class="set">${pick("user", esc(p.call))}<button data-act="approve" data-call="${esc(p.call)}">Approve</button><button class="bad" data-act="deny" data-call="${esc(p.call)}">Deny</button></div></div></div>`).join("")}</section>` : ""}
+    <section class="card wide"><h2>People</h2>${rest.map(p => `<div class="person"><div class="row"><div class="who">${who(p)}<br><span class="muted">Last signed in: ${when(p.last)}${p.radio ? ` · Radio ID ${esc(p.radio)}` : ""}${p.box ? ` · Mailbox ${esc(p.box)}` : ""}</span>${p.error ? `<br><span style="color:var(--bad)">Radio login: ${esc(p.error)}</span>` : ""}</div><div class="set">${pick(p.level, esc(p.call))}<button class="alt" data-act="level" data-call="${esc(p.call)}">Save</button></div></div>
+      <details><summary>More</summary><form data-act="details" style="margin-top:12px"><input type="hidden" name="call" value="${esc(p.call)}"><div class="three">${field("name", "Name", `maxlength="60" value="${esc(p.name)}"`)}${field("email", "Email", `type="email" maxlength="120" value="${esc(p.email)}"`)}${field("phone", "Phone", `type="tel" maxlength="30" value="${esc(p.phone)}"`)}</div><button class="alt">Save details</button></form>
+      <div class="bar"><button class="alt" data-act="resetcode" data-call="${esc(p.call)}">Password code</button>${p.level === "operator" || p.level === "administrator" ? `<button class="alt" data-act="setupcode" data-call="${esc(p.call)}">Authenticator code</button>` : ""}
+      ${p.call === me.call ? "" : `<span class="end"><button class="bad" data-act="remove" data-call="${esc(p.call)}">Remove</button></span>`}</div></details></div>`).join("")}</section>
     <section class="card"><details><summary>Add someone</summary><form data-act="add" style="margin-top:12px">${field("call", "Callsign", 'class="up" maxlength="8" required autocomplete="off"')}${field("name", "Name", 'maxlength="60"', "Optional")}${field("email", "Email", 'type="email" maxlength="120"', "Optional")}${field("phone", "Phone", 'type="tel" maxlength="30"', "Optional")}<label>Level${pick("power", "the new account").replace("<select", '<select name="level"')}</label><button>Add</button></form></details></section>
-    <section class="card"><h2>What the levels mean</h2><dl>${Object.keys(LEVELS).map(k => `<dt>${name(k)}</dt><dd>${LEVELS[k][2]}</dd>`).join("")}</dl>${d.mail ? "" : '<p class="note">Email isn\'t set up, so give people their codes yourself. To set it up, run <b>accountkeeper.sh mail</b> on the hub.</p>'}</section>
+    <section class="card"><h2>What the levels mean</h2><p class="muted">Changes to accounts and passwords reach the other nodes in about 5 minutes.</p><dl>${Object.keys(LEVELS).map(k => `<dt>${name(k)}</dt><dd>${LEVELS[k][2]}</dd>`).join("")}</dl>${d.mail ? "" : '<p class="note">Email isn\'t set up, so give people their codes yourself. To set it up, run <b>accountkeeper.sh mail</b> on the hub.</p>'}</section>
     <section class="card"><details><summary>History</summary><ul class="log">${d.log.map(l => `<li><span class="muted">${when(l[0])}</span> <b>${esc(l[2])}</b> ${esc(l[1])}${l[3] ? `: ${esc(l[3])}` : ""}${by(l)}</li>`).join("")}</ul></details></section>`,
     { back: home,
       approve: async (x, el) => { const l = level(el), a = await api("approve", { call: x.call, level: l }); await again(`${x.call} is approved as ${name(l)}.${a.mailed ? " They were sent an email." : ""} ${code(a, x.call)}`); },
@@ -255,13 +302,13 @@ async function admin() {
       details: async f => { await api("details_of", f); await again(`${f.call}: details saved.`); },
       add: async f => { const a = await api("add", f); await again(`${f.call.toUpperCase()} was added. ${code(a, f.call.toUpperCase())}`); },
       resetcode: async x => { say(code(await api("resetcode", x), x.call)); }, setupcode: async x => { say(code({ setup: (await api("setupcode", x)).code }, x.call)); },
-      remove: twice(async x => { await api("remove", x); await again(`${x.call} was removed.`); }) });
+      remove: twice(async x => { const a = await api("remove", x); await again(`${x.call} was removed. ${code(a, x.call)}`, !!a.warn); }) });
 }
 // Buttons that can't be undone need a second press
 function twice(f) {
   return async (x, el) => {
     if (el.dataset.sure) return f(x, el);
-    const t = el.textContent; el.dataset.sure = "1"; el.textContent = `${t} ${x.call}?`;
+    const t = el.textContent; el.dataset.sure = "1"; el.textContent = `${t} ${x.login || x.call}?`;
     setTimeout(() => { delete el.dataset.sure; el.textContent = t; }, 5000);
   };
 }
@@ -269,7 +316,7 @@ function twice(f) {
 $("out").onclick = async () => { say(""); try { await api("logout"); } catch { } await allmonOut(); localStorage.setItem("rec.signed", "0"); me = null; signin(); };
 (async () => {
   if (location.protocol !== "https:") { location.replace("https://" + location.host + location.pathname + location.search); return; }
-  try { me = await api("me"); next(); } catch (e) { signin(); if (e.status !== 401) say(e.message, true); }
+  try { me = await api("me"); next(); } catch (e) { signin(); let out; try { out = sessionStorage.getItem("out"); sessionStorage.removeItem("out"); } catch { } if (e.status !== 401) say(e.message, true); else if (out) say("You were signed out. Sign in again.", true); }
 })();
 </script>
 </body>

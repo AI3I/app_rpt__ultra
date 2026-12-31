@@ -781,6 +781,13 @@ install_recordings_page() {
             log_warn "Could not add the datadumper.sh upload cron job; recordings reach the hub nightly only"
         fi
     fi
+    if ! grep -qF "$INSTALL_BASE/bin/configkeeper.sh accounts" <<<"$current"; then
+        if { crontab -u asterisk -l 2>/dev/null; echo "2-59/5 * * * * $INSTALL_BASE/bin/configkeeper.sh accounts >/dev/null 2>&1"; } | crontab -u asterisk -; then
+            log_info "Cron job added: configkeeper.sh accounts (every 5 minutes, child nodes only)"
+        else
+            log_warn "Could not add the configkeeper.sh accounts cron job; accounts and lists reach this node hourly only"
+        fi
+    fi
     log_success "Recordings page ready"
 }
 

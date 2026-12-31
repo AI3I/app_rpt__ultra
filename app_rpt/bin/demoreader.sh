@@ -42,7 +42,7 @@ msg="custom/demonstration_${n}"
 [[ -s "$SOUNDS/$msg.ulaw" ]] ||
     die_with_error "Demonstration message $((24 + n)) ($msg) has not been recorded; nothing played"
 
-call=$(awk -v b="$box" '$1 == b { print toupper($2); exit }' "$MAILBOX" 2>/dev/null | tr '/' ' ' || true)
+call=$(box_name "$box")
 [[ -n "$call" ]] || die_with_error "Mailbox $box is not in $MAILBOX; demonstration message $((24 + n)) not played"
 
 exec "$BINDIR/saymsg.sh" $call , "$msg"

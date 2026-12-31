@@ -919,6 +919,7 @@ check_cron_jobs() {
 0 0 * * *      $INSTALL_BASE/bin/datekeeper.sh      >/dev/null 2>&1
 0 0 * * *      $INSTALL_BASE/bin/datadumper.sh      >/dev/null 2>&1
 3-59/10 * * * * $INSTALL_BASE/bin/datadumper.sh upload >/dev/null 2>&1
+2-59/5 * * * * $INSTALL_BASE/bin/configkeeper.sh accounts >/dev/null 2>&1
 * * * * *      $INSTALL_BASE/bin/recordkeeper.sh    >/dev/null 2>&1
 15 * * * *     $INSTALL_BASE/bin/mailkeeper.sh purge >/dev/null 2>&1
 @reboot        sleep 90 && $INSTALL_BASE/bin/statekeeper.sh reassert >/dev/null 2>&1
@@ -946,6 +947,7 @@ rm -f /tmp/crontab.$$"; then
         "datekeeper.sh"
         "datadumper.sh"
         "datadumper.sh upload"
+        "configkeeper.sh accounts"
         "recordkeeper.sh"
         "mailkeeper.sh"
         "statekeeper.sh reassert"

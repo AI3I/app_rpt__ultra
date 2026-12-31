@@ -10,7 +10,7 @@ RestartSec=10
 RuntimeDirectory=app_rpt__ultra
 RuntimeDirectoryMode=0755
 UMask=0077
-ProtectHome=true
+# /home stays reachable: administrators' SSH keys are kept in their own logins
 ProtectKernelModules=true
 ProtectKernelTunables=true
 

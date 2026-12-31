@@ -63,7 +63,7 @@ This follows _statekeeper.sh_ behavior and adjusts tail messages based upon oper
 Mailboxes, after the RC-850. Everyone has a 2-digit mailbox (00-99) in `mailboxes.txt`; mail is one of the ten predefined messages in slots 40-49, left for one box from another, optionally followed by up to 11 digits. `*51<to><from><n>[<digits>]` leaves message _n_ (slot 40+_n_), `*52<box>` reads a mailbox (who from, when, the message and digits), `*53<box>` clears it, `*55` says who has mail and `*56<n>` previews message _n_. Leaving the same mail twice keeps one copy. A message whose slot is no longer recorded is skipped (and logged) when the mailbox is read. Whenever mail changes, `tails/mail_waiting.ulaw` ("messages for <callsign> ...") is rebuilt or removed for _tailkeeper.sh_. `purge` also drops lines in an older format.
 |Variables|Values|Description & Behaviors (config.ini)|
 |-|-|-|
-|MAILBOX|/opt/app_rpt/lib/mailboxes.txt|Mailboxes: `<2-digit box> <callsign>` per line.|
+|MAILBOX|/opt/app_rpt/lib/mailboxes.txt|Mailboxes: `<2-digit box> <callsign or name>` per line.|
 |MAILINDEX|/opt/app_rpt/lib/mailindex.txt|Mail: `<to box> <from box> <message 0-9> <epoch> [<digits>]` per line, kept by _mailkeeper.sh_.|
 |MAILRETAIN|{ 0 .. } (_integer_)|Days mail is kept; _**0**_ keeps it until cleared.|
 ### demoreader.sh

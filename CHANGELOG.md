@@ -4,6 +4,22 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [2.0.20] - 2026-12-30
+
+### Added
+- **Hub logins on the account page** — Administrators add, change, turn off and remove the Linux logins on the hub, except root, system accounts and their own. Giving a login sudo takes a new authenticator code. A new login has no password. A removed login's files are kept in `/var/lib/app_rpt__ultra-accounts/old-logins`.
+- **SSH keys on the account page** — Administrators paste a public key for their own login on the hub, never for root. Keys added there are removed when someone stops being an administrator; keys set up on the hub itself are shown and left alone.
+
+### Changed
+- **Accounts and lists reach child nodes in 5 minutes** — New cron job `configkeeper.sh accounts`; the hourly sync does the rest. It covers Allmon3 users, control operator logins, autodialers, mailboxes and emergency numbers.
+- **The account page reloads itself after signing someone out** — A page left open during an upgrade no longer meets a newer service.
+- **The authenticator's code is part of signing in** — Asked once, after the password, from anyone who has an authenticator, instead of before changes every 15 minutes.
+- **Mailboxes can have names** — `AI3I mobile` or `club` as well as a callsign, said like autodialer names: lowercase words from the vocabulary, the rest spelled.
+- **Administrators can assign mailboxes 00 and 99** — Control operators still can't change them, and new members still get a box from 01 to 98.
+- **Tidier buttons on the account page** — Links in an even grid, Save on the right, and Remove away from the rest.
+
+---
+
 ## [2.0.19] - 2026-12-30
 
 ### Added

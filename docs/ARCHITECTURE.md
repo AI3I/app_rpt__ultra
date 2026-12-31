@@ -67,6 +67,7 @@ chown asterisk:asterisk /home/asterisk
 0 0 * * *      /opt/app_rpt/bin/datekeeper.sh      # Daily: Generate date announcements
 0 0 * * *      /opt/app_rpt/bin/datadumper.sh      # Daily: Purge old recordings
 3-59/10 * * * * /opt/app_rpt/bin/datadumper.sh upload # Every 10min: Child recordings to the hub
+2-59/5 * * * * /opt/app_rpt/bin/configkeeper.sh accounts # Every 5min: Accounts and lists from the hub
 */15 * * * *   /opt/app_rpt/bin/weatherkeeper.sh   # Every 15min: Weather & space weather
 * * * * *      /opt/app_rpt/bin/timekeeper.sh      # Every minute: Current time
 * * * * *      /opt/app_rpt/bin/idkeeper.sh        # Every minute: Manage ID rotation
