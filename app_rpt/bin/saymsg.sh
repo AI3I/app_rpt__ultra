@@ -25,12 +25,12 @@
 #      rpt/current_time   contains "/": a sound file under ${SOUNDS} (no .ulaw)
 #      home  a_m          all lowercase: a word from ${SNDMALE}; a word that
 #                         isn't there is spelled out instead (and logged)
-#      AI3I  4125551212   anything else: spelled character by character
+#      W1AW  4125551212   anything else: spelled character by character
 #                         (letters, digits, and . + - = @ # * as words)
 #      ,                  a short pause
 #      :version           the app_rpt__ultra version, e.g. "2 point 0 point 13"
 #
-#    e.g. "AI3I mobile" says "A I 3 I mobile".
+#    e.g. "W1AW mobile" says "W 1 A W mobile".
 #
 #    USAGE:
 #      saymsg.sh <token> ...             Say it on the node

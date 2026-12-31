@@ -541,7 +541,7 @@ check_script_files() {
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
         "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
-        "saymsg.sh" "autodialer.sh" "sigreport.sh"
+        "saymsg.sh" "autodialer.sh" "sigreport.sh" "rptop.sh"
     )
 
     local missing_scripts=()

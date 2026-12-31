@@ -71,6 +71,9 @@ KEYS=(SAY ANNOUNCE CONTROLSTATE TELEMETRY SCHEDULER SEVEREWEATHER SPECIALID
     COURTESYTONES UNLINKEDCT LINKUNKEYCT REMOTECT REMOTETX REMOTEMON)
 OPTIONAL_KEYS=(EANNMODE LINKTIMER)      # empty: as rpt.conf has it
 
+# Settings config.ini no longer has, for profiles written when it did
+: "${SSDEF:=0}" "${SSWXA:=0}" "${SSSWX:=7}"
+
 STARTED=$(date '+%-M %-H %-d %-m %w')   # as in [schedule]; before any waiting
 SAYMODE=""                              # say the new mode instead of "change over"
 MODE_STANZA=control-states-mode         # generated copy of [control-states]
@@ -122,7 +125,11 @@ load_mode() {
 }
 
 set_config() {
-    sed -i "s/^$1=.*$/$1=$(escape_sed_replacement "$2")/" "$CONFIG_FILE"
+    local new="$1=$2" note
+    # The comment after it stays
+    note=$(sed -nE "s/^$1=[^#]*[[:space:]](#.*)$/\1/p" "$CONFIG_FILE" | head -1)
+    if [[ -n "$note" ]]; then printf -v new '%-45s %s' "$new" "$note"; fi
+    sed -i "s/^$1=.*$/$(escape_sed_replacement "$new")/" "$CONFIG_FILE"
 }
 
 set_rpt() {
@@ -172,19 +179,28 @@ stanza_name() {
 # leaves those on.  Instead autodialer.sh refuses calls while PATCH_OFF is in
 # the stanza, and block_functions takes the linking commands, and any that dial
 # through [pbx] without autodialer.sh, out of [functions].
-PATCH_OFF="; Autopatch off: calls are refused by autodialer.sh"
-LINKS_OFF="; Linking off: the ilink commands that connect are commented out (;linksoff;)"
+PATCH_OFF="; Autopatch off"
+LINKS_OFF="; Linking off"
 mode_stanza() {
     local states line
-    states=$(stanza control-states)
-    line=$(sed -nE "s/^$CONTROLSTATE[[:space:]]*=[[:space:]]*(.*)$/\1/p" <<<"$states" | head -1)
+    # Each state with its label
+    states=$(awk '
+        /^\[/ { on = /^\[control-states\]/; next }
+        on && /^[^;]*=/ {
+            note = ""
+            if (i = index($0, ";")) { note = substr($0, i); $0 = substr($0, 1, i - 1) }
+            sub(/[ \t]+$/, "")
+            print $0 (note == "" ? "" : " " note)
+        }' "$RPTCONF")
+    line=$(sed -nE "s/^$CONTROLSTATE[[:space:]]*=[[:space:]]*([^;[:space:]]*).*$/\1/p" <<<"$states" | head -1)
     [[ -n "$line" ]] || return 1
     echo "[$MODE_STANZA]"
-    echo "; Written by statekeeper.sh for each mode; edit [control-states] instead"
+    echo "; Current Operating Mode (DO NOT EDIT!)"
     if [[ ",$line," == *,apdis,* ]]; then echo "$PATCH_OFF"; fi
     if [[ ",$line," == *,lnkdis,* ]]; then echo "$LINKS_OFF"; fi
     line=$(sed -E 's/(^|,)sk(ena|dis)//g; s/^,//; s/apdis/apena/; s/lnkdis/lnkena/; s/ufdis/ufena/' <<<"$line")
-    if [[ "$SCHEDULER" == "1" ]]; then echo "0=$line,skena"; else echo "0=$line,skdis"; fi
+    if [[ "$SCHEDULER" == "1" ]]; then line+=",skena"; else line+=",skdis"; fi
+    echo "0=$line ; Current Operating Mode"
     grep -vE '^0[[:space:]]*=' <<<"$states" || true
 }
 
@@ -192,7 +208,7 @@ mode_stanza() {
 in_rpt() {
     local want have
     want=$(mode_stanza) || return 1
-    have=$(awk -v want="[$MODE_STANZA]" '/^\[/ { on = ($0 == want) } on && NF' "$RPTCONF")
+    have=$(awk -v want="[$MODE_STANZA]" '/^\[/ { on = ($0 == want) } on && NF { sub(/[ \t]+;/, " ;"); print }' "$RPTCONF")
     [[ "$have" == "$want" ]] &&
         grep -qE "^controlstates=$MODE_STANZA[[:space:]]*$" "$RPTCONF" &&
         grep -qE "^telemdefault=$TELEMETRY[[:space:]]*$" "$RPTCONF"
@@ -203,20 +219,26 @@ write_control_state() {
     new=$(mode_stanza) || return 0
     grep -q '^controlstates=' "$RPTCONF" && grep -q '^telemdefault=' "$RPTCONF" || return 0
     tmp=$(mktemp)
-    {
-        awk -v want="[$MODE_STANZA]" '
-            /^\[/ { off = ($0 == want) }
-            off { next }
-            /^[ \t]*$/ { blank = blank "\n"; next }
-            { printf "%s%s\n", blank, $0; blank = "" }' "$RPTCONF"
-        printf '\n%s\n' "$new"
-    } >"$tmp"
+    # Right after [control-states], with a blank line on both sides
+    NEW="$new" awk -v want="[$MODE_STANZA]" '
+        function add() { print "\n" ENVIRON["NEW"]; blank = "\n"; states = 0 }
+        /^[ \t]*$/ { blank = blank "\n"; next }
+        /^\[/ {
+            if (states) add()
+            if (off && blank == "") blank = "\n"
+            off = ($0 == want)
+            states = /^\[control-states\]/
+        }
+        off { blank = ""; next }
+        { printf "%s%s\n", blank, $0; blank = "" }
+        END { if (states) add() }' "$RPTCONF" >"$tmp"
     # Written in place, so the file keeps its owner and mode
     if [[ -s "$tmp" ]]; then cat "$tmp" >"$RPTCONF"; fi
     rm -f "$tmp"
     set_rpt controlstates "$MODE_STANZA"
     set_rpt telemdefault "$TELEMETRY"
     block_functions
+    align_comments "$RPTCONF"
 }
 
 # With linking off, comment out the numbered functions that connect links or

@@ -2,281 +2,179 @@
 #    System Specific Variables
 # ==============================================================================
 #
-# Define your AllStarLink node number here!
-MYNODE=%MYNODE%
-# Define your local NWS county or zone ID for automated weather alerts
-# See https://alerts.weather.gov to find your local county or zone ID
-NWSZONE=XXX000
-# Weather Underground output file
-WUOUTPUT=/opt/app_rpt/lib/wunderground.out
-# Weather Underground station to poll for local weather data
-WUSTATION=empty
-# Weather Underground API key (needed for polling for weather data)
-# See https://www.wunderground.com/member/api-keys to establish your API key
-WUAPIKEY=empty
-# Fetch data (script and weather updates) from local system
-# 0: no, pull from outside;  1: yes, pull from local system
-FETCHLOCAL=0
-# System to poll configuration data from
-FETCHPOINT=localhost
-# Auto-upgrade child nodes when hub version changes
-# 0: no (manual upgrades);  1: yes (automatic via configkeeper.sh)
-# NOTE: Only applies to child nodes (FETCHLOCAL=1)
-AUTOUPGRADE=0
-# Retention period for Asterisk recordings
-RETENTION=60
-# Child nodes: most bandwidth for uploading recordings to the hub, in KB/s (a
-# linked node's audio takes about 10).  Uploads also stop while there is traffic.
-UPLOADRATE=64
-# Network interface device names (for sayip.sh)
-landevice=eth0
-wlandevice=wlan0
-vpndevice=tun0
+# See https://alerts.weather.gov to find your NWS county or zone ID, and
+# https://www.wunderground.com/member/api-keys to establish your API key
+MYNODE=%MYNODE%                               # AllStarLink node number
+NWSZONE=XXX000                                # NWS county or zone ID
+WUOUTPUT=/opt/app_rpt/lib/wunderground.out    # Weather Underground output file
+WUSTATION=empty                               # Weather Underground station to poll
+WUAPIKEY=empty                                # Weather Underground API key
+FETCHLOCAL=0                                  # Fetch data from: 0: outside; 1: local system
+FETCHPOINT=localhost                          # System to poll configuration data from
+AUTOUPGRADE=0                                 # Upgrade child nodes with the hub (boolean)
+RETENTION=60                                  # Retention period for recordings (days)
+UPLOADRATE=64                                 # Upload limit for recordings (KB/s)
+landevice=eth0                                # Wired network interface
+wlandevice=wlan0                              # Wireless network interface
+vpndevice=tun0                                # VPN interface
 
 # ==============================================================================
 #    Kerchunk Detection & Deterrence
 # ==============================================================================
-# Enable kerchunk monitoring and warning messages
-# 0: disabled;  1: enabled (operating modes switch this; needs archivedir in rpt.conf)
-KERCHUNK_ENABLE=1
-# Kerchunk detection mode: passive (log only) or active (log + play warning)
-KERCHUNK_MODE=passive       # passive: log only; active: log + play "please identify"
-# Quick keyups in a row before the reminder
-KERCHUNK_THRESHOLD=4
-# Longest keyup that counts, in seconds.  The activity log has whole seconds:
-# 1.5 counts keyups logged as 0 or 1 second.  A longer one starts the count over.
-KERCHUNK_MAX_DURATION=1.5
-# Quiet time that starts the count over (seconds)
-KERCHUNK_RESET=30
-# Least time between reminders (seconds)
-KERCHUNK_WAITLIMIT=30
-# Pause after the last keyup before the reminder (seconds).  app_rpt writes its
-# activity log every 2 seconds, so less than 2 makes little difference.
-KERCHUNK_WARNDELAY=2
-
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-#    ____    _   _   _ _____ ___ ___  _   _ 
-#   / ___|  / \ | | | |_   _|_ _/ _ \| \ | |   PLEASE USE CAUTION WHEN EDITING
-#  | |     / _ \| | | | | |  | | | | |  \| |     VARIABLES BEYOND THIS POINT!
-#  | |___ / ___ \ |_| | | |  | | |_| | |\  |
-#   \____/_/   \_\___/  |_| |___\___/|_| \_|   *** BAD THINGS MAY HAPPEN! ***
-#                                         
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 #
-# Variables below are or may be overwritten by several scripts which perpetually
-# track and modify several operating parameters and system behaviors.  These are
-# polled frequently# if you must edit them for any reason, use great caution in
-# doing so and understand that they may be changed at any time by an automated
-# process.  Your system may instantaneously change behaviors upon editing these!
-
-# ==============================================================================
-#    Identifiers
-# ==============================================================================
-#
-# Whether to enable the Special ID (boolean)
-SPECIALID=0
-# Define which Initial ID to select for manual override (values: 1,2,3)
-INITIALID=2
-# Define which Pending ID to select for manual override (values: 1,2,3,4,5)
-PENDINGID=3
-# Whether to rotate Initial IDs (boolean)
-ROTATEIIDS=1
-# Whether to rotate Pending IDs (boolean)
-ROTATEPIDS=1
-
-# ==============================================================================
-#    Tail Message Settings
-# ==============================================================================
-#
-# Define which tail message to select for manual override
-# (values: 1,2,3,4,5,6,7,8,9)
-TAILMSG=5
-# Whether to enable tail messages altogether (boolean)
-ENABLETAIL=1
-# Whether to allow the current temperature to be played in rotation (boolean)
-ENABLETEMP=1
-# Whether to allow the time of day to be played in rotation (boolean)
-ENABLETIME=1
-# Whether to rotate tail messages (boolean)
-ROTATETMSG=1
-# Where to find the time of day message (relative path)
-TIMEMSG=rpt/current_time
-# Where to find the temperature message (relative path)
-TEMPMSG=wx/temp
+KERCHUNK_MODE=passive                         # passive: log only; active: play a reminder
+KERCHUNK_THRESHOLD=4                          # Quick keyups before the reminder
+KERCHUNK_MAX_DURATION=1.5                     # Longest keyup that counts (seconds)
+KERCHUNK_RESET=30                             # Quiet time that starts over (seconds)
+KERCHUNK_WAITLIMIT=30                         # Least time between reminders (seconds)
+KERCHUNK_WARNDELAY=2                          # Pause before the reminder (seconds)
 
 # ==============================================================================
 #    Mailbox Settings
 # ==============================================================================
 #
-# Announce waiting mail ("messages for <callsign> ...") as a tail message
-# (values: 0=never, 1=in rotation with other tails, 2=ahead of other tails)
-MAILTAIL=2
-# Days mail is kept before it is removed automatically (0=keep until cleared)
-MAILRETAIN=7
-# Mail: "<to box> <from box> <message 0-9> <epoch> [<digits>]" per line (kept by mailkeeper.sh)
-MAILINDEX=/opt/app_rpt/lib/mailindex.txt
+MAILTAIL=2                                    # 0: never; 1: in rotation; 2: ahead of others
+MAILRETAIN=7                                  # Retention period (days; 0: until cleared)
 
 # ==============================================================================
-#    Signal Report Test (*59, sigreport.sh)
+#    Signal Report Settings
 # ==============================================================================
 #
-# The test records the rest of the *59 transmission and plays it back.  To
-# also read out the signal level ("S 9 plus 20 D B"), say how the receiver's
-# RSSI voltage is read: empty = no reading, ads1115 = an ADS1115 ADC on I2C,
-# or any command that prints the RSSI volts.
-SIGREPORT_RSSI=
-# ADS1115: "<I2C bus> <address> <input 0-3>"
-SIGREPORT_ADC="1 0x48 0"
-# Multiplier from the volts the ADC sees to the receiver's RSSI volts (an input
-# divider of 10k over 22k: 1.4545)
-SIGREPORT_DIVIDER=1
-# Two calibration points, "<volts>:<dBm> <volts>:<dBm>", measured on the
-# station with a signal generator (MTR2000 nominal: 0.5:-120 3.5:-40)
-SIGREPORT_CAL="0.5:-120 3.5:-40"
-# The dBm read as S9: -93 above 30 MHz, -73 below (6 dB per S-unit)
-SIGREPORT_S9=-93
-# Seconds app_rpt waits after the user unkeys before playing back (parrottime)
-SIGREPORT_PARROTDELAY=1
+SIGREPORT_RSSI=                               # Empty, ads1115, or a command
+SIGREPORT_ADC="1 0x48 0"                      # ADS1115: I2C bus, address, input (0-3)
+SIGREPORT_DIVIDER=1                           # Multiplier from measured to RSSI volts
+SIGREPORT_CAL="0.5:-120 3.5:-40"              # Two calibration points (volts:dBm)
+SIGREPORT_S9=-93                              # Signal level read as S9 (dBm)
+SIGREPORT_PARROTDELAY=1                       # Pause before playback (seconds)
 
 # ==============================================================================
-#    Remote Base Settings (Kenwood TM-V71A / TM-D710G via 710.sh)
+#    Remote Base Settings
 # ==============================================================================
 #
-# Private node number of the remote radio's own USB interface, linked by *B7-*B9
-RBNODE=
-# 710.sh from github.com/AI3I/Kenwood (710.py and client710.py beside it)
-RBCTL=/usr/local/bin/710.sh
-# Serial port of the radio's PC port (empty: let 710.sh find the USB cable)
-RBPORT=
-# Side controlled until someone picks one with *B6 (values: A, B)
-RBSIDE=A
-# Apply the standard repeater offset when a frequency is entered (boolean)
-RBAUTOOFFSET=1
+RBNODE=                                       # Private node number of the remote radio
+RBCTL=/usr/local/bin/710.sh                   # Where to find 710.sh
+RBPORT=                                       # Serial port (empty: find it)
+RBSIDE=A                                      # Side to control at first (A or B)
+RBAUTOOFFSET=1                                # Apply the standard offset (boolean)
+
+# ==============================================================================
+#    Control Operator Login
+# ==============================================================================
+#
+AUTHLOCK="C0 C1 C2 C3 C4 C5 C6 C7 C8 C9"      # Commands that need a login
+AUTHTIMEOUT=300                               # Log out when idle (seconds; 30-86400)
+
+# ==============================================================================
+#    Identifiers
+# ==============================================================================
+#
+INITIALID=2                                   # Initial ID for manual override (1-3)
+PENDINGID=3                                   # Pending ID for manual override (1-5)
+ROTATEIIDS=1                                  # Rotate Initial IDs (boolean)
+ROTATEPIDS=1                                  # Rotate Pending IDs (boolean)
 
 # ==============================================================================
 #    Tail Message Settings
 # ==============================================================================
-# Short (3 minutes)
-TMTIMES=180000
-# Medium (5 minutes)
-TMTIMEM=300000
-# Long (8 minutes)
-TMTIMEL=480000
-# Extra Long (1 hour)
-TMTIMEX=3600000
+#
+TAILMSG=5                                     # Tail message for manual override (1-9)
+ENABLETAIL=1                                  # Enable tail messages altogether (boolean)
+ROTATETMSG=1                                  # Rotate tail messages (boolean)
+TIMEMSG=rpt/current_time                      # Time of day message (relative path)
+TEMPMSG=wx/temp                               # Temperature message (relative path)
+
+# ==============================================================================
+#    Tail Message Timers
+# ==============================================================================
+#
+TMTIMES=180000                                # Short (3 minutes)
+TMTIMEM=300000                                # Medium (5 minutes)
+TMTIMEL=480000                                # Long (8 minutes)
+TMTIMEX=3600000                               # Extra Long (1 hour)
 
 # ==============================================================================
 #    Courtesy Tone Settings
 # ==============================================================================
-# System Unlinked ("unlinkedct")
-CTUNL=ct51
-# Remote Telemetry ("remotect")
-CTRMT=ct47
-# Link Unkeyed ("linkunkeyct")
-CTUNK=ct50
-# Severe Weather Alert
-CTSWX=ct52
-# Weather Alert
-CTWXA=ct51
-# Command Operations (formerly tactical)
-CTTAC=ct66
-# Secure Operations (formerly stealth)
-CTSTL=ct00
-# Net Operations
-CTNET=ct89
-# Limited Operations (Morse L)
-CTLIM=ct95
-# Service Operations (Morse T)
-CTSVC=ct87
+#
+CTUNL=ct51                                    # System Unlinked ("unlinkedct")
+CTRMT=ct47                                    # Remote Telemetry ("remotect")
+CTUNK=ct50                                    # Link Unkeyed ("linkunkeyct")
+CTNET=ct89                                    # Net Operations
+CTTAC=ct49                                    # Command Operations
+CTLIM=ct65                                    # Limited Operations
+CTSVC=ct64                                    # Service Operations
+CTSTL=ct00                                    # Secure Operations
+CTWXA=ct51                                    # Weather Alert
+CTSWX=ct52                                    # Severe Weather Alert
 
 # ==============================================================================
 #    System State Settings
 # ==============================================================================
-# Formerly default operations (unused: *C900 is now automatic, SSSTD)
-SSDEF=0
-# Automatic Operations (formerly standard)
-SSSTD=0
-# Day Operations (formerly daytime)
-SSDAY=0
-# Night Operations (formerly nighttime)
-SSNGT=8
-# Net Operations
-SSNET=2
-# Severe Weather Operations
-SSSWX=7
-# Weather Alert Operations
-SSWXA=0
-# Command Operations (formerly tactical)
-SSTAC=0
-# Secure Operations (formerly stealth)
-SSSTL=9
-# Limited Operations (6: linking and incoming connections off)
-SSLIM=6
-# Service Operations (7: scheduler off)
-SSSVC=7
+#
+SSSTD=0                                       # Automatic Operations
+SSDAY=0                                       # Day Operations
+SSNGT=8                                       # Night Operations
+SSNET=2                                       # Net Operations
+SSTAC=0                                       # Command Operations
+SSLIM=6                                       # Limited Operations
+SSSVC=7                                       # Service Operations
+SSSTL=9                                       # Secure Operations
+INACTIVEMODES="net command limited"           # Modes to leave when idle
 
 # ==============================================================================
 #    Weather Alerting System
 # ==============================================================================
 #
-# National Weather Service (NWS) alerting file
-NWSFILE=/opt/app_rpt/lib/nwsalerts.out
-# NWS severe weather alert system status (values: 0,1,2,3)
-# 0: deactivated; 1: severe weather alert; 2: weather alert; 3: all is normal
-SEVEREWEATHER=3
-# Where to find the severe weather alert message (relative path)
-SVWXALERT=tails/severe_weather_alert
-# Where to find the routine weather alert message (relative path)
-RTWXALERT=tails/weather_alert
-
-# ==============================================================================
-#    Control Operator Login (authkeeper.sh)
-# ==============================================================================
-#
-# Modes the repeater leaves by itself, for the one the schedule calls for, once
-# nobody has used it for rptinacttime seconds (rpt.conf); empty for none
-INACTIVEMODES="net command limited"
-
-# Commands in [functions] that need a login (*CA) once "authkeeper.sh enable"
-# has been run: any that start with one of these.  Don't include CA-CD.
-AUTHLOCK="C0 C1 C2 C3 C4 C5 C6 C7 C8 C9"
-# Seconds without a command until the login ends (30-86400)
-AUTHTIMEOUT=300
+NWSFILE=/opt/app_rpt/lib/nwsalerts.out        # NWS alerting file
+SVWXALERT=tails/severe_weather_alert          # Severe weather alert message (relative path)
+RTWXALERT=tails/weather_alert                 # Weather alert message (relative path)
 
 # ==============================================================================
 #    Global Variables
 # ==============================================================================
 #
-# Miscellaneous configuration file locations
-RPTCONF=/etc/asterisk/rpt.conf
-# Where to find statekeeper.sh (which minds operations)
-STATEKEEPER=/opt/app_rpt/bin/statekeeper.sh
-# Master configuration tables
-# Autodial slots: "<3-digit slot> <number> <tag ...>" per line (*60)
-AUTODIAL=/opt/app_rpt/lib/autodialers.txt
-CWCHARS=/opt/app_rpt/lib/characters.txt
-# Mailboxes: "<2-digit box> <callsign>" per line (*51-*56)
-MAILBOX=/opt/app_rpt/lib/mailboxes.txt
-MSGTBL=/opt/app_rpt/lib/messagetable.txt
-VOCAB=/opt/app_rpt/lib/vocabulary.txt
-# Locations of Asterisk sound files
-SOUNDS=/opt/app_rpt/sounds
-# Synthesized Speech Vocabulary
-SNDMALE=/opt/app_rpt/sounds/_male
-SNDFEMALE=/opt/app_rpt/sounds/_female
-SNDFX=/opt/app_rpt/sounds/_sndfx
-# IDs, Tail & Weather Telemetry
-SNDID=/opt/app_rpt/sounds/ids
-SNDRPT=/opt/app_rpt/sounds/rpt
-SNDTAIL=/opt/app_rpt/sounds/tails
-SNDWX=/opt/app_rpt/sounds/wx
-SNDNODES=/opt/app_rpt/sounds/rpt/nodenames
-# Custom Courtesy Tones
-SNDCST=/opt/app_rpt/sounds/custom
-# Directory Data
-BASEDIR=/opt/app_rpt
-BINDIR=/opt/app_rpt/bin
-LIBDIR=/opt/app_rpt/lib
-UTILDIR=/opt/app_rpt/util
-BACKUPDIR=/opt/app_rpt/backups
-RECORDDIR=/opt/asterisk
+RPTCONF=/etc/asterisk/rpt.conf                # Asterisk app_rpt configuration
+STATEKEEPER=/opt/app_rpt/bin/statekeeper.sh   # Operating mode script
+AUTODIAL=/opt/app_rpt/lib/autodialers.txt     # Autodialers
+CWCHARS=/opt/app_rpt/lib/characters.txt       # CW characters
+MAILBOX=/opt/app_rpt/lib/mailboxes.txt        # Mailboxes
+MAILINDEX=/opt/app_rpt/lib/mailindex.txt      # Waiting mail
+MSGTBL=/opt/app_rpt/lib/messagetable.txt      # Messages
+VOCAB=/opt/app_rpt/lib/vocabulary.txt         # Vocabulary
+SOUNDS=/opt/app_rpt/sounds                    # Asterisk sound files
+SNDMALE=/opt/app_rpt/sounds/_male             # Male vocabulary
+SNDFEMALE=/opt/app_rpt/sounds/_female         # Female vocabulary
+SNDFX=/opt/app_rpt/sounds/_sndfx              # Sound effects
+SNDID=/opt/app_rpt/sounds/ids                 # IDs
+SNDRPT=/opt/app_rpt/sounds/rpt                # Repeater telemetry
+SNDTAIL=/opt/app_rpt/sounds/tails             # Tail messages
+SNDWX=/opt/app_rpt/sounds/wx                  # Weather
+SNDNODES=/opt/app_rpt/sounds/rpt/nodenames    # Node names
+SNDCST=/opt/app_rpt/sounds/custom             # Custom messages
+BASEDIR=/opt/app_rpt                          # app_rpt__ultra
+BINDIR=/opt/app_rpt/bin                       # Scripts
+LIBDIR=/opt/app_rpt/lib                       # Tables and data
+UTILDIR=/opt/app_rpt/util                     # Install, upgrade and repair
+BACKUPDIR=/opt/app_rpt/backups                # Backups and child node configurations
+RECORDDIR=/opt/asterisk                       # Recordings
+
+# ==============================================================================
+#    Current Operating Mode (DO NOT EDIT!)
+# ==============================================================================
+#
+# !!! THESE CONTROL THE RUNNING REPEATER.  DO NOT CHANGE THEM BY HAND !!!
+#
+# statekeeper.sh writes these whenever the operating mode changes, and other
+# scripts act on them while the repeater is in service, without a restart.  A
+# wrong value can put a false severe weather alert on the air, silence a real
+# one, or switch the repeater to another mode.  Anything entered here is lost
+# when a mode is next applied.
+#
+# To change what a mode does, edit its file in lib/states.  To change the mode
+# itself, use *C900 to *C907, or *CB to return to normal.
+#
+KERCHUNK_ENABLE=1                             # Enable kerchunk detection (boolean)
+SPECIALID=0                                   # Enable the Special ID (boolean)
+ENABLETEMP=1                                  # Play the current temperature (boolean)
+ENABLETIME=1                                  # Play the time of day (boolean)
+SEVEREWEATHER=3                               # 0: off; 1: severe; 2: alert; 3: normal; 4: ignore

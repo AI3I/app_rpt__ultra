@@ -196,4 +196,4 @@ rpt fun @ *74 = Reconnect the links last disconnected
 rpt status @ 0007 ! = ----- Linking Macros -----
 rpt fun @ *501100 = Disconnect all links
 ; Your own link macros, for example:
-;rpt fun @ *501201 = Disconnect from hub #508260
+;rpt fun @ *501201 = Disconnect from hub #1999

@@ -133,6 +133,32 @@ die() {
 # Escape a string for safe use as a sed replacement value.
 # Escapes \, /, and & which have special meaning in sed replacement strings.
 # Usage: escaped=$(escape_sed_replacement "value")
+# Line up the comments after settings in rpt.conf ($1), two spaces past the
+# longest one that has a comment
+align_comments() {
+    local out
+    out=$(awk '
+        {
+            line[NR] = text = $0
+            prefix = ""
+            if (match(text, /^;(linksoff|patchoff); /)) { prefix = substr(text, 1, RLENGTH); text = substr(text, RLENGTH + 1) }
+            if (text !~ /^;?[^; \t[][^;=]*=/ || !(i = index(substr(text, 2), ";"))) next
+            setting = prefix substr(text, 1, i)
+            if (setting ~ /\\$/) next # \; is part of the setting
+            sub(/[ \t]+$/, "", setting)
+            left[NR] = setting
+            note[NR] = substr(text, i + 1)
+            if (length(setting) > longest) longest = length(setting)
+        }
+        END {
+            for (n = 1; n <= NR; n++)
+                if (n in left) printf "%-*s  %s\n", longest, left[n], note[n]; else print line[n]
+        }' "$1") || return 1
+    [[ -n "$out" ]] || return 1
+    # Written in place, so the file keeps its owner and mode
+    if [[ "$out" != "$(cat "$1")" ]]; then printf '%s\n' "$out" >"$1"; fi
+}
+
 escape_sed_replacement() {
     printf '%s' "$1" | sed 's/[\\&/]/\\&/g'
 }
@@ -217,8 +243,8 @@ ast_play() {
 }
 
 # What to say for a mailbox, as saymsg.sh tokens, or nothing if the box isn't in
-# ${MAILBOX}.  Small letters make words ("AI3I mobile"); anything with a digit
-# is a callsign ("ai3i/m" -> "AI3I M").
+# ${MAILBOX}.  Small letters make words ("W1AW mobile"); anything with a digit
+# is a callsign ("w1aw/m" -> "W1AW M").
 box_name() {
     awk -v box="$1" '$1 == box {
         $1 = ""; sub(/#.*/, ""); out = ""

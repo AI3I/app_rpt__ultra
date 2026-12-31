@@ -587,6 +587,9 @@ install_scripts() {
 
     chmod +x "$DEST_DIR/bin/"*.sh
 
+    # Control operator commands from a root shell
+    [[ -e /usr/local/bin/rptop ]] || { mkdir -p /usr/local/bin && ln -sfn "$DEST_DIR/bin/rptop.sh" /usr/local/bin/rptop; }
+
     # Install kerchunkd systemd service
     if [[ -f "$SCRIPT_DIR/kerchunkd.service" ]]; then
         cp "$SCRIPT_DIR/kerchunkd.service" /etc/systemd/system/kerchunkd.service
@@ -653,6 +656,20 @@ install_lib_files() {
     fi
 }
 
+# Line the comments after settings in config.ini $1 up again
+align_config() {
+    local out
+    out=$(awk '
+        match($0, /^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|[^ \t"]*)[ \t]+#/) {
+            setting = substr($0, 1, RLENGTH - 1)
+            note = substr($0, RLENGTH)
+            sub(/[ \t]+$/, "", setting)
+            $0 = sprintf("%-45s %s", setting, note)
+        }
+        { print }' "$1") && [[ -n "$out" ]] || return 0
+    printf '%s\n' "$out" >"$1"
+}
+
 install_config() {
     print_step "Installing Configuration"
 
@@ -671,7 +688,7 @@ install_config() {
 
     # Update node number
     sed -i "s|MYNODE=%MYNODE%|MYNODE=$NODE_NUMBER|g" "$config_file"
-    sed -i "s|MYNODE=.*|MYNODE=$NODE_NUMBER|" "$config_file"
+    sed -i -E "s|^MYNODE=[^[:space:]]*|MYNODE=$NODE_NUMBER|" "$config_file"
 
     # Update NWS zone
     if [[ -n "$NWS_ZONE" ]]; then
@@ -696,6 +713,7 @@ install_config() {
     if [[ -n "$VPN_DEVICE" ]]; then
         sed -i "s|vpndevice=tun0|vpndevice=$VPN_DEVICE|g" "$config_file"
     fi
+    align_config "$config_file"
 
     print_success "Configuration installed"
 }

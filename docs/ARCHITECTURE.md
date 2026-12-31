@@ -208,7 +208,7 @@ ln -sf /opt/app_rpt/sounds /var/lib/asterisk/sounds/en
 MYNODE=1999                    # Your node number
 KERCHUNK_ENABLE=1              # Enable kerchunk detection
 KERCHUNK_MODE=passive          # Log only (no audio warnings)
-SEVEREWEATHER=3                # Weather alert state (0-3)
+SEVEREWEATHER=3                # Weather alert state (0-4)
 ROTATEIIDS=1                   # Rotate initial IDs
 ```
 
@@ -370,8 +370,8 @@ Weather Underground data; those are per node.
 
 **Logged to `/opt/app_rpt/log/app_rpt.log`:**
 ```
-[2026-11-10 21:53:12] [38620] Applied updated rpt.conf from node504380
-[2026-11-10 21:53:12] [38620] Config sync from node504380 complete
+[2026-11-10 21:53:12] [38620] Applied updated rpt.conf from node1999
+[2026-11-10 21:53:12] [38620] Config sync from node1999 complete
 ```
 
 #### Management Workflows

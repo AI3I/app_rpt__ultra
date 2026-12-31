@@ -373,6 +373,20 @@ detect_network_interfaces() {
 #    Configuration Migration
 # ==============================================================================
 
+# Line the comments after settings in config.ini $1 up again
+align_config() {
+    local out
+    out=$(awk '
+        match($0, /^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|[^ \t"]*)[ \t]+#/) {
+            setting = substr($0, 1, RLENGTH - 1)
+            note = substr($0, RLENGTH)
+            sub(/[ \t]+$/, "", setting)
+            $0 = sprintf("%-45s %s", setting, note)
+        }
+        { print }' "$1") && [[ -n "$out" ]] || return 0
+    printf '%s\n' "$out" >"$1"
+}
+
 # Replace each KEY=value line in the template ($2) with the operator's line from
 # the old config ($1) when the old value is non-empty and the template value is
 # not an absolute path.  Keys only in the old config (removed settings) are
@@ -387,6 +401,9 @@ carry_over_settings() {
             if (match($0, /^[A-Za-z_][A-Za-z0-9_]*=/)) {
                 key = substr($0, 1, RLENGTH - 1)
                 val = substr($0, RLENGTH + 1)
+                # The template has the comments; old ones on the line go
+                if (val !~ /^"/) sub(/[ \t]+#.*$/, "", $0)
+                else if (match($0, /="[^"]*"/)) $0 = substr($0, 1, RSTART + RLENGTH - 1)
                 sub(/[ \t]*#.*$/, "", val)
                 if (val != "") old[key] = $0
                 else blank[key] = $0
@@ -396,14 +413,18 @@ carry_over_settings() {
         match($0, /^[A-Za-z_][A-Za-z0-9_]*=/) {
             key = substr($0, 1, RLENGTH - 1)
             tval = substr($0, RLENGTH + 1)
+            # The comment in the template stays with the setting
+            note = ""
+            if (match($0, /^[A-Za-z0-9_]+=("[^"]*"|[^ \t"]*)[ \t]+#/)) note = " " substr($0, RLENGTH)
             sub(/[ \t]*#.*$/, "", tval)
-            if ((key in old) && tval !~ /^"?\//) { print old[key]; kept++; next }
-            if ((key in blank) && tval ~ /^(%[A-Z_]+%|XXX000|empty)$/) { print blank[key]; kept++; next }
+            if ((key in old) && tval !~ /^"?\//) { print old[key] note; kept++; next }
+            if ((key in blank) && tval ~ /^(%[A-Z_]+%|XXX000|empty)$/) { print blank[key] note; kept++; next }
         }
         { print }
         END { print kept + 0 > "/dev/stderr" }
     ' "$old_config" "$template" > "$merged" 2> "$merged.count"
     mv "$merged" "$template"
+    align_config "$template"
     log_info "Carried over $(cat "$merged.count") existing settings${label:+ ($label)}"
     rm -f "$merged.count"
 }
@@ -536,21 +557,22 @@ migrate_config() {
 
     # Replace placeholders with user values
     # Values are escaped to prevent special characters (\, /, &) from breaking sed
-    sed -i "s/^MYNODE=%MYNODE%[[:space:]]*$/MYNODE=$(escape_sed_replacement "$user_mynode")/g" "$temp_config"
-    sed -i "s/^NWSZONE=XXX000[[:space:]]*$/NWSZONE=$(escape_sed_replacement "$user_nwszone")/g" "$temp_config"
-    sed -i "s/^WUSTATION=empty[[:space:]]*$/WUSTATION=$(escape_sed_replacement "$user_wustation")/g" "$temp_config"
-    sed -i "s/^WUAPIKEY=empty[[:space:]]*$/WUAPIKEY=$(escape_sed_replacement "$user_wuapikey")/g" "$temp_config"
-    sed -i "s/^FETCHLOCAL=0[[:space:]]*$/FETCHLOCAL=$(escape_sed_replacement "$user_fetchlocal")/g" "$temp_config"
-    sed -i "s/^FETCHPOINT=localhost[[:space:]]*$/FETCHPOINT=$(escape_sed_replacement "$user_fetchpoint")/g" "$temp_config"
-    sed -i "s/^RETENTION=60[[:space:]]*$/RETENTION=$(escape_sed_replacement "$user_retention")/g" "$temp_config"
+    sed -i -E "s/^MYNODE=%MYNODE%([[:space:]].*)?$/MYNODE=$(escape_sed_replacement "$user_mynode")\1/" "$temp_config"
+    sed -i -E "s/^NWSZONE=XXX000([[:space:]].*)?$/NWSZONE=$(escape_sed_replacement "$user_nwszone")\1/" "$temp_config"
+    sed -i -E "s/^WUSTATION=empty([[:space:]].*)?$/WUSTATION=$(escape_sed_replacement "$user_wustation")\1/" "$temp_config"
+    sed -i -E "s/^WUAPIKEY=empty([[:space:]].*)?$/WUAPIKEY=$(escape_sed_replacement "$user_wuapikey")\1/" "$temp_config"
+    sed -i -E "s/^FETCHLOCAL=0([[:space:]].*)?$/FETCHLOCAL=$(escape_sed_replacement "$user_fetchlocal")\1/" "$temp_config"
+    sed -i -E "s/^FETCHPOINT=localhost([[:space:]].*)?$/FETCHPOINT=$(escape_sed_replacement "$user_fetchpoint")\1/" "$temp_config"
+    sed -i -E "s/^RETENTION=60([[:space:]].*)?$/RETENTION=$(escape_sed_replacement "$user_retention")\1/" "$temp_config"
 
     # Update network interface variables
-    sed -i "s/^landevice=eth0[[:space:]]*$/landevice=$(escape_sed_replacement "$user_landevice")/g" "$temp_config"
-    sed -i "s/^wlandevice=wlan0[[:space:]]*$/wlandevice=$(escape_sed_replacement "$user_wlandevice")/g" "$temp_config"
-    sed -i "s/^vpndevice=tun0[[:space:]]*$/vpndevice=$(escape_sed_replacement "$user_vpndevice")/g" "$temp_config"
+    sed -i -E "s/^landevice=eth0([[:space:]].*)?$/landevice=$(escape_sed_replacement "$user_landevice")\1/" "$temp_config"
+    sed -i -E "s/^wlandevice=wlan0([[:space:]].*)?$/wlandevice=$(escape_sed_replacement "$user_wlandevice")\1/" "$temp_config"
+    sed -i -E "s/^vpndevice=tun0([[:space:]].*)?$/vpndevice=$(escape_sed_replacement "$user_vpndevice")\1/" "$temp_config"
 
     # Replace %%BASEDIR%% placeholder
     sed -i "s|%%BASEDIR%%|$INSTALL_BASE|g" "$temp_config"
+    align_config "$temp_config"
 
 
     # Validate new config can be sourced
@@ -868,13 +890,14 @@ add_rpt_functions() {
     done
     for f in "${files[@]}"; do
         [[ -f "$f" ]] || continue
-        if awk -v k="$keys" '{ sub(/^;(auth|linksoff|patchoff); /, "") } /^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && $0 ~ k { found = 1 } END { exit !found }' "$f"; then
+        if awk -v k="$keys" '{ sub(/^;(auth|linksoff|patchoff); /, "") } /^\[/ { infn = ($0 ~ /^\[functions(-control)?\]/) } infn && $0 ~ k { found = 1 } END { exit !found }' "$f"; then
             grep -q "$mine" "$f" ||
                 log_warn "$f already defines $label keys in [functions]; add them by hand (see docs/OPERATIONS.md)"
             continue
         fi
         awk -v ins="$ins" -v after="$after" '
-            /^\[/ { if (infn && !done) { print ins; done = 1 } infn = ($0 ~ /^\[functions\]/) }
+            # [functions-control], right after [functions], has the ones that need a login
+            /^\[/ { now = ($0 ~ /^\[functions(-control)?\]/); if (infn && !now && !done) { print ins; done = 1 } infn = now }
             { print }
             infn && !done && after != "" && $0 ~ after { print ins; done = 1 }
             END { if (infn && !done) print ins }
@@ -1003,6 +1026,8 @@ tidy_rpt_settings() {
             sed -i -E 's/^tx_timeout[[:space:]]*=.*/totime=180000/' "$f.tidy"
         fi
         sed -i -E '/^(tx_timeout|rx_timeout|rx_cosflap|irxgain|itxgain|irlpann|startup_macro_delay)[[:space:]]*=/d' "$f.tidy"
+        # Old notes about the slots *51-*60 use now
+        sed -i -E '/^; (51-59 = Reserved for future use|60    = Reserved for autodial slots)$/d' "$f.tidy"
         method=$(sed -nE 's/^node_lookup_method[[:space:]]*=[[:space:]]*([a-z]+).*/\1/p' "$f.tidy" | head -1)
         if [[ -n "$method" ]] && ! grep -q '^\[general\]' "$f.tidy"; then
             sed -i -E '/^node_lookup_method[[:space:]]*=/d' "$f.tidy"
@@ -1058,7 +1083,7 @@ renumber_mode_functions() {
             <(sed -E 's/[[:space:]]*;.*$//; s/[[:space:]]+$//' <<<"$ins_fn" | sort) &>/dev/null; then
             continue
         fi
-        if awk '/^\[/ { infn = ($0 ~ /^\[functions\]/) } infn && /^C9[01][0-9][[:space:]]*=/ && !/statekeeper\.sh/ { bad = 1 } END { exit !bad }' "$f"; then
+        if awk '/^\[/ { infn = ($0 ~ /^\[functions(-control)?\]/) } infn && /^C9[01][0-9][[:space:]]*=/ && !/statekeeper\.sh/ { bad = 1 } END { exit !bad }' "$f"; then
             log_warn "$f has its own commands among *C900-*C919; operating mode commands not renumbered (see docs/OPERATIONS.md)"
             continue
         fi
@@ -1070,7 +1095,7 @@ renumber_mode_functions() {
         awk -v fn="$ins_fn" -v mac="$ins_mac" -v remap="$remap" '
             BEGIN { n = split(remap, r, " "); for (i = 1; i <= n; i++) { split(r[i], kv, ":"); map[kv[1]] = kv[2] } }
             /^\[/ { sect = $0 }
-            sect ~ /^\[functions\]/ && /^C9[01][0-9][[:space:]]*=/ { if (!fdone) { print fn; fdone = 1 } next }
+            sect ~ /^\[functions(-control)?\]/ && /^C9[01][0-9][[:space:]]*=/ { if (!fdone) { print fn; fdone = 1 } next }
             sect ~ /^\[macro\]/ && /^90[01][0-9][[:space:]]*=[[:space:]]*\*C9[01][0-9]#/ {
                 if (substr($0, 3, 2) == substr($0, match($0, /C9/) + 2, 2)) { if (!mdone) { print mac; mdone = 1 } next }
             }
@@ -1313,8 +1338,12 @@ install_new_features() {
     add_emergency_slots
     add_rpt_functions '^B' '^B=autopatchup,context=remotebase' '^D[[:space:]]*=' \
         'context=remotebase' "Remote base (*B)"
-    add_rpt_functions '^C[A-D][[:space:]]*=' '^C[A-D]=' '^C70[[:space:]]*=' \
+    add_rpt_functions '^C[A-D][[:space:]]*=' '^C[A-D]=' '^B[[:space:]]*=' \
         'authkeeper.sh say' "Control operator login and back to normal (*CA-*CD)"
+    # A locked rpt.conf in the current layout (authkeeper.sh); does nothing when
+    # the login is off.  The commands are the same, so no reload
+    "$INSTALL_BASE/bin/authkeeper.sh" apply ||
+        log_warn "authkeeper.sh apply failed; rpt.conf was left as it was"
     log_success "Mailboxes, demonstration messages, readbacks, pad test, signal report, autodial, autopatch readback and remote base commands ready"
     return 0
 }
@@ -1374,6 +1403,12 @@ install_scripts() {
         rm -f "$temp_script"
         ((script_count++))
     done
+
+    # Control operator commands from a root shell
+    if [[ "$DRY_RUN" == false && ! -e /usr/local/bin/rptop ]]; then
+        mkdir -p /usr/local/bin && ln -sfn "$INSTALL_BASE/bin/rptop.sh" /usr/local/bin/rptop ||
+            log_warn "Could not add the rptop command"
+    fi
 
     log_success "Installed $script_count scripts"
 
@@ -1563,7 +1598,7 @@ validate_installation() {
         "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
         "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
-        "saymsg.sh" "autodialer.sh" "sigreport.sh"
+        "saymsg.sh" "autodialer.sh" "sigreport.sh" "rptop.sh"
     )
 
     for script in "${required_scripts[@]}"; do

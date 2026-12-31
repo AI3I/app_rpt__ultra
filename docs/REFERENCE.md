@@ -77,6 +77,24 @@ Autodial slots. `dial <slot>` reads the slot back (tag, then the number in group
 |AUTODIAL|/opt/app_rpt/lib/autodialers.txt|Autodial slots: `<3-digit slot> <number> <tag ...>` per line.|
 
 `number <digits>` (the `[autopatch]` context, `*A`) reads a number back in the same groups before it's dialed, after checking that `[pbx]` has a match for it.
+### rptop.sh
+#### BY INVOCATION ONLY, as root
+Runs a control operator command (`*C...`) on this node from the command line, as `rptop`. `rpt fun` obeys the [login lock](#authkeepersh), so a locked command sent with it does nothing; `rptop` needs no login.
+
+|Command|Does|
+|-|-|
+|`rptop`|Lists the commands|
+|`rptop 6144`|Runs `*C6144`|
+|`rptop -n 6144`|Shows what it would run, without running it|
+
+Notes:
+* In the Asterisk console, put `!` in front: `!rptop 6144`. The console must have been opened by root.
+* Only root can use it, so it is out of reach of Allmon3 and linked nodes.
+* It looks the command up in _rpt.conf_ each time, so commands you add or change work too. For a command that uses the dialplan, it runs the script from that context itself; a context that does more than run one script is refused.
+* Each command is logged with the name of whoever used `sudo`.
+* Use `rpt fun` for the other commands, and for the login (`*CA`-`*CD`).
+* Child nodes get it from the hub with the other scripts. The short name is added by the sync after that, up to an hour later.
+
 ### sigreport.sh
 #### Run by `*59`
 Signal report test. It arms app_rpt's "parrot once" (`cop,55`), so the rest of the transmission carrying `*59` is recorded and played back. With `SIGREPORT_RSSI` set, it samples the receiver's RSSI every half second while the user is keyed, averages it, converts volts to dBm along the line through the two `SIGREPORT_CAL` points, and after the playback says the S-meter reading. `sigreport.sh read` prints one reading (volts, dBm, S-units).
@@ -110,7 +128,7 @@ This monitors NOAA National Weather Service alerts, if configured for your NWS z
 |-|-|-|
 |NWSZONE|XXX000|The default value is invalid and should be replaced with your local NWS zone.<br />[NWS Public Forecast Zones](https://www.weather.gov/gis/publiczones)|
 |NWSFILE|/opt/app_rpt/lib/nwsalerts.out|Explicit file path where weather alerting data is kept for parsing by **jq**.|
-|SEVEREWEATHER|{ 0 .. 3 } (_fixed range integer_)|_**0**_: disables the feature<br />_**1**_: indicates a _severe_ weather alert<br />_**2**_: indicates a weather alert<br />_**3**_: deactivated; conditions are normal|
+|SEVEREWEATHER|{ 0 .. 4 } (_fixed range integer_)|_**0**_: disables the feature<br />_**1**_: indicates a _severe_ weather alert<br />_**2**_: indicates a weather alert<br />_**3**_: deactivated; conditions are normal<br />_**4**_: alerts are ignored (net, command, service and secure modes)|
 |RTWXALERT|tails/weather_alert|Relative file path of tail message to be played for routine weather alert.|
 |SVWXALERT|tails/severe_weather_alert|Relative file path of tail message to be played for severe weather alert.|
 ### weatherkeeper.sh
@@ -419,9 +437,9 @@ Notes:
 * A login belongs to the node, not the person: until it ends, anyone commanding that node has the locked commands.
 * Reloading app_rpt ends the login, so every mode change and courtesy tone change does too.
 * A refused login or locked command gets no answer at all.
-* The scheduler and other automatic macros can't log in. While locked, the commands they need get a copy with an `M` in front (`MC901`), run by schedule entries and macros ending in `M` (`9001M`). A keypad has no `M` and `*50` only takes digits. Someone with console access to a linked node could still send one; only the commands your schedule, startup macro and `litzcmd` use have copies.
+* The scheduler and other automatic macros can't log in. app_rpt has no setting for that, so while locked the commands they need get a copy with an `M` in front (`MC901`), run by schedule entries and macros ending in `M` (`9001M`). A keypad has no `M` and `*50` only takes digits. Someone with console access to a linked node could still send one; only the commands your schedule, startup macro and `litzcmd` use have copies.
 * `*500` still runs the startup macro without a login.
-* Edit commands and schedule entries on their `;auth;` lines, then run `authkeeper.sh enable` again.
+* While locked, those commands are in `[functions-control]`, right after `[functions]`: edit them there. `disable` moves them back.
 
 You can use the same trick yourself for any command you want in macros but not on the air: give it a name in `[functions]` with a letter other than A-D or P, such as `MX1=cmd,...`, and use `*MX1#` in a macro. Schedule entries must start with a number (`9100M`), and the macro needs a name with a letter too, or `*50` can run it.
 

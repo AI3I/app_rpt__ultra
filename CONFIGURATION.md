@@ -34,8 +34,8 @@ Templates use the following placeholders:
 
 | Placeholder | Replace With | Example |
 |-------------|--------------|---------|
-| `%MYNODE%` | Your node number | `504380` |
-| `%MYCALL%` | Your callsign | `AI3I` |
+| `%MYNODE%` | Your node number | `1999` |
+| `%MYCALL%` | Your callsign | `W1AW` |
 | `%WUAPIKEY%` | Weather Underground API key | `your_key_here` |
 | `%WUSTATION%` | Weather station ID | `KPASTATE1` |
 | `%NWSZONE%` | NWS zone code | `PAZ060` |

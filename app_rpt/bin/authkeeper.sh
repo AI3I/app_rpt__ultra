@@ -25,9 +25,10 @@
 #    ID + code, until *CD, AUTHTIMEOUT seconds without a command, or a reload
 #    of app_rpt (every mode change makes one).
 #
-#    The locked lines are commented out where they are (";auth; ") and copied
-#    to a generated [functions-control], so "disable" puts rpt.conf back
-#    exactly.
+#    While it's on, those commands are in [functions-control] instead, the
+#    stanza a login adds to [functions]:
+#    https://allstarlink.github.io/adv-topics/totp-auth/
+#    Edit them there; "disable" moves them back to [functions].
 #
 #    The scheduler, startup_macro, litzcmd and the inactivity macros dial the
 #    same commands but can't log in.  The locked ones they use get a macro-only
@@ -82,113 +83,176 @@ rewrite() {
     rm -f "$tmp"
 }
 
-# rpt.conf as it is without the lock
-unlocked() {
-    awk '
-        /^\[/ { off = /^\[functions-control\]/ }
-        (off && NF) || /; set by authkeeper\.sh$/ { next }
-        { sub(/^;auth; /, ""); print }' "$RPTCONF"
-}
-
 # Write rpt.conf for the current setting
 apply() {
-    local plain
-    plain=$(unlocked && echo .) # keeps trailing blank lines
-    plain="${plain%.}"
-    if [[ ! -e "$FLAG" ]]; then
-        printf '%s' "$plain" | rewrite "$RPTCONF"
-        return 0
-    fi
-    printf '%s' "$plain" | awk -v lock="$AUTHLOCK" -v node="$MYNODE" -v users="$USERS" -v timeout="$AUTHTIMEOUT" '
-        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-        function key(s) { return trim(substr(s, 1, index(s, "=") - 1)) }
-        function val(s) { s = substr(s, index(s, "=") + 1); sub(/[ \t]*;.*/, "", s); return trim(s) }
-        # Macro text $1 with every locked command changed to its macro-only
-        # twin, and macros that use one written out in place of *50<macro>#
-        function private(text, depth,    out, i, cmd, m) {
-            out = ""
-            while ((i = index(text, "*")) > 0) {
-                out = out substr(text, 1, i - 1)
-                text = substr(text, i + 1)
-                match(text, /^[0-9A-D]*/)
-                cmd = substr(text, 1, RLENGTH)
-                text = substr(text, RLENGTH + 1)
-                sub(/^#/, "", text) # may be missing after the last one
-                if (cmd in locked) { need[cmd] = 1; out = out "*M" cmd "#" }
-                else if (cmd ~ /^50[0-9]+$/ && (substr(cmd, 3) in macro) && depth < 5) {
-                    m = private(macro[substr(cmd, 3)], depth + 1)
-                    out = out (m ~ /\*M/ ? m : "*" cmd "#")
-                } else out = out "*" cmd "#"
-            }
-            return out text
-        }
-        # Lines to add at the end of the section just finished
-        function finish(    i, k) {
-            if (in_fn) {
-                for (i = 1; i <= nlocked; i++)
-                    if (order[i] in need) print "M" order[i] "=" locked[order[i]] " " mark
-                print "[functions-control]"
-                print "; Written by authkeeper.sh from the ;auth; lines in [functions]; edit those instead"
-                for (i = 1; i <= nlocked; i++) print lockedline[order[i]]
-            }
-            if (in_macro) for (k in schedmacro) print k "M=" schedmacro[k] " " mark
-            in_fn = in_macro = in_sched = 0
-        }
-        { line[NR] = $0 }
-        END {
-            mark = "; set by authkeeper.sh"
-            n = split(lock, prefix, " ")
-            fn = "functions"; mac = "macro"; sched = "scheduler"
-            for (i = 1; i <= NR; i++) {
-                s = line[i]
-                if (s ~ /^\[/) { sect = substr(s, 2, index(s, "]") - 2); continue }
-                if (sect == node && s ~ /^functions[ \t]*=/) fn = val(s)
-                if (sect == node && s ~ /^macro[ \t]*=/) mac = val(s)
-                if (sect == node && s ~ /^scheduler[ \t]*=/) sched = val(s)
-            }
-            for (i = 1; i <= NR; i++) {
-                s = line[i]
-                if (s ~ /^\[/) { sect = substr(s, 2, index(s, "]") - 2); continue }
-                if (s !~ /^[0-9A-D]+[ \t]*=/) continue
-                k = key(s)
-                if (sect == mac && !(k in macro)) macro[k] = val(s)
-                if (sect == fn) for (j = 1; j <= n; j++)
-                    if (index(k, prefix[j]) == 1 && !(k in locked)) {
-                        locked[k] = val(s); lockedline[k] = s; order[++nlocked] = k
-                        islocked[i] = 1
-                    }
-            }
-            # What app_rpt runs by itself
-            sect = ""
-            for (i = 1; i <= NR; i++) {
-                s = line[i]
-                if (s ~ /^\[/) { sect = substr(s, 2, index(s, "]") - 2); continue }
-                if (sect == node && s ~ /^(startup_macro|litzcmd|lnkactmacro|rptinactmacro)[ \t]*=/) {
-                    p = private(val(s), 0)
-                    if (p ~ /\*M/) repl[i] = key(s) "=" p " " mark
-                }
-                if (sect == sched && s ~ /^[0-9]+[ \t]*=/ && (key(s) in macro)) {
-                    p = private(macro[key(s)], 0)
-                    if (p ~ /\*M/) { schedmacro[key(s)] = p; repl[i] = key(s) "M=" val(s) " " mark }
-                }
-            }
-            for (i = 1; i <= NR; i++) {
-                s = line[i]
-                if (s ~ /^\[/) {
-                    finish()
-                    sect = substr(s, 2, index(s, "]") - 2)
-                    in_fn = (sect == fn); in_macro = (sect == mac)
-                    print s
-                    if (sect == node) {
-                        print "auth_users=" users " " mark
-                        print "auth_timeout=" timeout " " mark
-                    }
-                } else if (islocked[i]) print ";auth; " s
-                else if (i in repl) { print ";auth; " s; print repl[i] }
-                else print s
-            }
-            finish()
-        }' | rewrite "$RPTCONF"
+    local want=unlock
+    if [[ -e "$FLAG" ]]; then want=lock; fi
+    python3 -I - "$RPTCONF" "$want" "$MYNODE" "$USERS" "$AUTHTIMEOUT" "$AUTHLOCK" <<'PY' | rewrite "$RPTCONF"
+import re, sys
+
+path, want, node, users, timeout, prefixes = sys.argv[1:]
+NODEHEAD = "; Control Operator Login"
+CONTROLHEAD = "; Login Required"
+MACROHEAD = "; Scheduled Mode Changes"
+FNHEAD = "; For the Scheduler, Startup & LiTZ (they can't log in)"
+CONTROL = "functions-control"
+AUTOMATIC = ("startup_macro", "litzcmd", "lnkactmacro", "rptinactmacro")
+
+def key(line):
+    m = re.match(r"([^;=\[\s][^;=]*?)\s*=", line)
+    return m[1] if m else None
+
+def value(line):
+    return line.partition("=")[2].partition(";")[0].strip()
+
+def off(line):
+    """The number of a schedule that is commented out with a ; right before it"""
+    m = re.match(r";(\d+M?)=", line)
+    return m[1] if m else None
+
+def note(line):
+    return line.partition(";")[2].strip()
+
+def entry(name, text, comment=""):
+    return f"{name}={text} ; {comment}" if comment else f"{name}={text}"
+
+def rename(line, name, text):
+    """The line with another name and value"""
+    return entry(name, text, note(line))
+
+def paragraphs(lines):
+    return [p.split("\n") for p in re.split(r"\n\n+", "\n".join(lines).strip("\n")) if p]
+
+# [name, lines] in order; what comes before the first stanza has no name
+with open(path, encoding="utf-8", errors="surrogateescape") as f:
+    text = f.read()
+if ";auth; " in text:
+    # Until 2.0.20 the locked commands were also kept, commented out, in place
+    text = re.sub(r"^\[functions-control\].*?(?=^\[|\Z)", "", text, flags=re.S | re.M)
+    text = re.sub(r"^.*; set by authkeeper\.sh\n", "", text, flags=re.M)
+    text = re.sub(r"^;auth; ", "", text, flags=re.M)
+stanzas = [["", []]]
+for line in text.splitlines():
+    if line.startswith("["):
+        stanzas.append([line, []])
+    else:
+        stanzas[-1][1].append(line)
+
+def stanza(name):
+    return next((s for s in stanzas if s[0].startswith(f"[{name}]")), ["", []])
+
+def setting(name):
+    return next((value(l) for l in stanza(node)[1] if key(l) == name), name)
+
+main = stanza(node)
+functions, macros, schedule = stanza(setting("functions")), stanza(setting("macro")), stanza(setting("scheduler"))
+control = stanza(CONTROL)
+
+def add(st, lines):
+    """Lines at the end of a stanza, after a blank one; its own blank lines stay last"""
+    n = len(st[1])
+    while n and not st[1][n - 1].strip():
+        n -= 1
+    st[1][n:n] = ([""] if n else []) + lines
+
+def drop(st, gone):
+    """The stanza without some lines, and without a heading or gap left over by that"""
+    end = len(st[1]) - len("\n".join(st[1]).rstrip("\n").split("\n")) if any(st[1]) else 0
+    keep = []
+    for p in paragraphs(st[1]):
+        left = [l for l in p if not gone(l)]
+        if any(left):
+            keep += ([""] if keep else []) + left
+    st[1][:] = keep + [""] * end
+
+# ---- unlock: every command back in [functions]
+locked = {key(l) for l in control[1] if key(l)}
+twins = {"M" + k for k in locked}
+calls_twin = lambda t: any(c in twins for c in re.findall(r"\*(M[0-9A-D]+)", t))
+if control[0]:
+    drop(main, lambda l: l == NODEHEAD or key(l) in ("auth_users", "auth_timeout"))
+    generated = {key(l) for l in macros[1] if re.fullmatch(r"\d+M", key(l) or "") and calls_twin(value(l))}
+    drop(macros, lambda l: l == MACROHEAD or key(l) in generated)
+    schedule[1][:] = [rename(l, key(l)[:-1], value(l)) if key(l) in generated else
+                      ";" + rename(l[1:], off(l)[:-1], value(l[1:])) if off(l) in generated else l for l in schedule[1]]
+    main[1][:] = [rename(l, key(l), re.sub(r"\*M(?=[0-9A-D])", "*", value(l)))
+                  if key(l) in AUTOMATIC and calls_twin(value(l)) else l for l in main[1]]
+    drop(functions, lambda l: l == FNHEAD or key(l) in twins)
+    back = [l for l in control[1] if l != CONTROLHEAD]
+    if any(back):
+        add(functions, "\n".join(back).strip("\n").split("\n"))
+    stanzas.remove(control)
+
+# ---- lock: the control operator commands to [functions-control]
+if want == "lock":
+    if not main[0] or not functions[0]:
+        sys.exit(f"authkeeper.sh: no [{node}] or [{setting('functions')}] in {path}")
+    is_locked = lambda l: re.fullmatch(r"[0-9A-D]+", key(l) or "") and key(l).startswith(tuple(prefixes.split()))
+    commands, moved = {}, []
+    for p in paragraphs(functions[1]):
+        group = [l for l in p if key(l)]
+        mine = [l for l in group if is_locked(l)]
+        if not mine:
+            continue
+        if len(mine) == len(group):     # with its heading
+            mine = p
+        # A name twice: app_rpt uses the first
+        mine = [l for l in mine if not is_locked(l) or commands.setdefault(key(l), l) is l]
+        if any(key(l) for l in mine):
+            moved += [""] + mine
+    gone = set(moved) - {""}
+    drop(functions, lambda l: l in gone or is_locked(l))
+    macro = {}
+    for l in macros[1]:
+        if key(l):
+            macro.setdefault(key(l), l)
+    need = []
+
+    def private(text, depth=0):
+        """Macro text with every locked command changed to its M twin, and macros
+        that use one written out in place of *50<macro>"""
+        def one(m):
+            cmd = m[1]
+            if cmd in commands:
+                need.append(cmd)
+                return f"*M{cmd}#"
+            if re.fullmatch(r"50\d+", cmd) and cmd[2:] in macro and depth < 5:
+                before = len(need)
+                inner = private(value(macro[cmd[2:]]), depth + 1)
+                if len(need) > before:
+                    return inner
+            return f"*{cmd}#"
+        return re.sub(r"\*([0-9A-D]+)#?", one, text)
+
+    def twin(text):
+        """The same, or None if it has no locked command"""
+        before = len(need)
+        text = private(text)
+        return text if len(need) > before else None
+
+    for i, l in enumerate(main[1]):
+        if key(l) in AUTOMATIC and (p := twin(value(l))):
+            main[1][i] = rename(l, key(l), p)
+    scheduled = {}
+    for i, l in enumerate(schedule[1]):
+        # Those commented out too, so they work as soon as the ; is removed
+        k, out = key(l) or off(l), ";" if off(l) else ""
+        if k in macro and (p := twin(value(macro[k]))):
+            scheduled[k] = entry(k + "M", p, note(macro[k]))
+            schedule[1][i] = out + rename(l[len(out):], k + "M", value(l[len(out):]))
+    if scheduled:
+        add(macros, [MACROHEAD, *scheduled.values()])
+    add(main, [NODEHEAD, entry("auth_users", users), entry("auth_timeout", timeout)])
+    if need:
+        add(functions, [FNHEAD, *(rename(l, "M" + k, value(l)) for k, l in commands.items() if k in need)])
+    stanzas.insert(stanzas.index(functions) + 1, [f"[{CONTROL}]", [CONTROLHEAD, *moved, ""]])
+    if functions[1] and functions[1][-1].strip():
+        functions[1].append("")
+
+out = "\n".join(l for name, lines in stanzas for l in ([name] if name else []) + lines) + "\n"
+sys.stdout.write(re.sub(r"\n+\Z", "\n", out))
+PY
+    align_comments "$RPTCONF"
 }
 
 # Not while statekeeper.sh is writing rpt.conf

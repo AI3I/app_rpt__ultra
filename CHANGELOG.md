@@ -4,6 +4,26 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [Unreleased]
+
+---
+
+## [2.0.21] - 2026-12-30
+
+### Added
+- **`rptop`** — Runs a control operator command from a root shell (`rptop 6144` for `*C6144`), or from the Asterisk console with `!` in front, without a login. `rpt fun` obeys the login lock.
+
+### Changed
+- **`rpt.conf` is easier to read** — Settings and commands are grouped under short headings, every stanza has a blank line in front of it, comments share one column just past the longest command, and out-of-date ones are corrected or gone.
+- **`config.ini` is easier to read** — The five settings that operating modes overwrite are together at the end, with a warning in place of the old banner, and short comments are next to the settings, in one column. `SSDEF`, `SSSWX` and `SSWXA`, which nothing used, are gone, and mode changes and upgrades leave the comments alone.
+- **New default courtesy tones** — Command mode uses tone 49, limited 65 and service 64, instead of 66 and the Morse letters L and T. Existing nodes keep what their `config.ini` has.
+- **`*67` is gone** — It never did anything: app_rpt needs the node and the message in `rpt.conf`. `rpt sendtext` sends one from the command line.
+- **Schedules that are commented out work when the `;` is removed** — The login lock now prepares the mode changes they use.
+- **The login lock uses app_rpt's documented layout** — Commands that need a login are in `[functions-control]` only, once, and are edited there. The `;auth;` copies in `[functions]` are gone.
+- **Generated lines keep the layout** — They say what they do instead of "set by authkeeper.sh", and `[control-states-mode]` sits right after `[control-states]` instead of at the end of the file.
+
+---
+
 ## [2.0.20] - 2026-12-30
 
 ### Added

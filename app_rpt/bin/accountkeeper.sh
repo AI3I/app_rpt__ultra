@@ -782,7 +782,7 @@ class Accounts:
 
     @staticmethod
     def owner(name):
-        """"AI3I", "AI3I mobile" and "AI3I/M" are all AI3I's"""
+        """"W1AW", "W1AW mobile" and "W1AW/M" are all W1AW's"""
         return re.split(r"[ /]", name)[0].upper()
 
     @classmethod

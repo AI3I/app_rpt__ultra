@@ -79,7 +79,7 @@ if [[ "$action" == "emergency" ]]; then
 fi
 
 # The operating mode has the autopatch off (statekeeper.sh)
-if [[ "$action" != "say" ]] && grep -q '^; Autopatch off:' "$RPTCONF" 2>/dev/null; then
+if [[ "$action" != "say" ]] && grep -q '^; Autopatch off' "$RPTCONF" 2>/dev/null; then
     log "Autopatch is off in this operating mode; not dialed"
     if grep -q '^telemdefault=1' "$RPTCONF"; then "$BINDIR/saymsg.sh" phone patch off; fi
     exit 1

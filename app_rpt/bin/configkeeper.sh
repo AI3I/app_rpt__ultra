@@ -222,6 +222,11 @@ fi
 # Update scripts from bin directory
 pull_dir "${BINDIR}" "${BINDIR}"
 
+# Its short name, once rptop.sh has come from the hub
+if [[ -f "$BINDIR/rptop.sh" && ! -e /usr/local/bin/rptop ]]; then
+    sudo ln -sfn "$BINDIR/rptop.sh" /usr/local/bin/rptop || log_error "Could not add the rptop command"
+fi
+
 # Update utility scripts (install, upgrade, repair, uninstall, migrate-lang)
 pull_dir "${UTILDIR}" "${UTILDIR}"
 

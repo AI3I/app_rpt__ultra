@@ -138,6 +138,7 @@ remove_system_files() {
     rm -f /etc/systemd/system/kerchunkd.service
     systemctl daemon-reload &>/dev/null || true
     rm -f /etc/logrotate.d/app_rpt__ultra /etc/sudoers.d/app_rpt_ultra
+    [[ "$(readlink /usr/local/bin/rptop)" != */bin/rptop.sh ]] || rm -f /usr/local/bin/rptop
 
     # The marks in /var/lib/app_rpt__ultra and the accounts in
     # /var/lib/app_rpt__ultra-accounts are left

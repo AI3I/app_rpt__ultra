@@ -231,8 +231,8 @@ function verify() {
 }
 
 const LISTS = {
-  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first. In names, small letters make words, such as <b>mobile</b>. Capitals and digits are read one by one, such as <b>AI3I</b>. A word the repeater doesn't know is spelled out." },
-  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "Boxes 01 to 98 are for callsigns or names, such as <b>AI3I mobile</b> or <b>club</b>. Club members get one when they are approved. Administrators can also use 00 and 99. Names are read the same way as for autodialers." },
+  autodialers: { title: "Autodialers", slot: 3, one: "autodialer", help: "On the radio, <b>*60</b> and the slot calls the number. The repeater says the name and number first. In names, small letters make words, such as <b>mobile</b>. Capitals and digits are read one by one, such as <b>W1AW</b>. A word the repeater doesn't know is spelled out." },
+  mailboxes: { title: "Mailboxes", slot: 2, one: "mailbox", help: "Boxes 01 to 98 are for callsigns or names, such as <b>W1AW mobile</b> or <b>club</b>. Club members get one when they are approved. Administrators can also use 00 and 99. Names are read the same way as for autodialers." },
   emergency_autodialers: { title: "Emergency numbers", slot: 2, one: "emergency number", help: "On the radio, <b>*9</b> and the slot calls the number. <b>Never call these to test them.</b> Names are read the same way as for autodialers." } };
 async function lists() {
   if (!me.verified) return verify();

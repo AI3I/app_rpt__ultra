@@ -126,7 +126,7 @@ The RC-850's demo prefix played the stored IDs, the time and the firmware level.
 |Call slot + demo tag|`*54` (below)|
 
 ### Mailboxes
-Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <name>`, such as `07 AI3I` or `08 AI3I mobile`; lowercase words are said as words, anything with a digit is spelled). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
+Mailboxes work like the RC-850's. Everyone has a mailbox: a 2-digit box number (00-99) in `/opt/app_rpt/lib/mailboxes.txt` (`<box> <name>`, such as `07 W1AW` or `08 W1AW mobile`; lowercase words are said as words, anything with a digit is spelled). Mail is one of ten predefined messages, slots 40-49 (`custom/mailbox_0`-`mailbox_9`), with wording such as "please call me". Program them with the message writer like any other slot, e.g. `*C7040D967751920` for "please call me" (3-digit vocabulary codes from `vocabulary.txt`, keyed with nothing between them). Mail says who it's for and who it's from, and can carry up to 11 digits: a phone number, a frequency, a node. Anyone may leave mail for anyone, and read or clear any mailbox.
 ```
 *51TTFFN        - Leave message N (slot 4N) for box TT from box FF
 *51TTFFNDDDD    - ...followed straight on by up to 11 digits
@@ -427,7 +427,7 @@ These user-facing utilities aren't in cron but are available for manual invocati
 # Examples:
 /opt/app_rpt/bin/saymsg.sh rpt/current_time        # the time (*81)
 /opt/app_rpt/bin/saymsg.sh rpt/version :version    # "version 2 point 0 point 13" (*57)
-/opt/app_rpt/bin/saymsg.sh AI3I mobile             # "A I 3 I mobile"
+/opt/app_rpt/bin/saymsg.sh W1AW mobile             # "W 1 A W mobile"
 ```
 
 **Tokens** (separated by spaces):
@@ -572,23 +572,20 @@ sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh automatic
 **Goal**: Play custom "net starting" message before switching to net mode
 
 **Steps:**
-1. **Record custom message:**
-   ```bash
-   # From a phone (DTMF)
-   *88025#    # Start recording to slot 25 (demonstration_1)
-   # Speak your message
-   #          # Hang up to finish
+1. **Build the message** (log in first if the login lock is on), here in slot 51, from 3-digit word codes in [TABLES.md](TABLES.md):
+   ```
+   *C7051D967751920    # "please call me" in slot 51
    ```
 
 2. **Create macro in `rpt.conf`:**
    ```ini
    [macro]
-   9900=*8325#*C903#    ; Play slot 25, then switch to net mode
+   9900=*8351#*C903#    ; Play slot 51, then switch to net mode
    ```
 
 3. **Use it:**
    ```
-   *9900#    # Plays your custom message, then enters net mode
+   *509900   # Plays your custom message, then enters net mode
    ```
 
 ### Scenario: Multi-Site Weather Data Sharing
@@ -691,14 +688,12 @@ UPTIME_DAYS=$(awk '{print int($1/86400)}' /proc/uptime)
 
 **Method 1: Via DTMF (easiest)**
 ```
-*88011#    # Record to slot 11 (tail_message_1)
-# Speak: "Welcome to the W1XYZ repeater system"
-#        # Hang up
+*C7011D967751920    # "please call me" in slot 11 (tail_message_1)
 ```
 
-**Method 2: Via command line**
+**Method 2: Your own voice**
 ```bash
-# Record from phone, upload .ulaw file
+# Record it on a computer or phone as 8 kHz mono .ulaw, then upload it
 scp my_tail.ulaw user@repeater.example.com:/tmp/
 ssh user@repeater.example.com "sudo mv /tmp/my_tail.ulaw /opt/app_rpt/sounds/tails/tail_message_1.ulaw"
 ```
@@ -821,7 +816,10 @@ grep ^KERCHUNK /opt/app_rpt/config.ini
 grep "^9000=" /etc/asterisk/rpt.conf
 
 # Test from Asterisk CLI
-asterisk -rx "rpt fun 1999 *C900"
+asterisk -rx "rpt fun 1999 *81"
+
+# Control operator (*C) commands: "rpt fun" obeys the login lock, rptop does not
+rptop 900
 
 # Check function vs. macro syntax
 # Functions: single action
