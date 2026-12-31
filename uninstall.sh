@@ -144,6 +144,10 @@ remove_system_files() {
     # /var/lib/app_rpt__ultra-accounts are left
     systemctl disable --now app_rpt__ultra-account &>/dev/null || true
     rm -f /etc/systemd/system/app_rpt__ultra-account.service
+    if [[ -e /etc/apache2/conf-available/allmon3-app_rpt__ultra.conf ]]; then
+        a2disconf -q allmon3-app_rpt__ultra &>/dev/null || true
+        rm -f /etc/apache2/conf-available/allmon3-app_rpt__ultra.conf
+    fi
     if [[ -e /etc/apache2/conf-available/app_rpt__ultra-account.conf ]]; then
         a2disconf -q app_rpt__ultra-account &>/dev/null || true
         rm -f /etc/apache2/conf-available/app_rpt__ultra-account.conf

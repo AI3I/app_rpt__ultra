@@ -8,6 +8,21 @@ All notable changes to `app_rpt__ultra` are documented here.
 
 ---
 
+## [2.0.22] - 2026-12-30
+
+### Security
+- **Commands from Allmon3 are checked** — Anyone with an Allmon3 login could send any `rpt` command, past the control operator login, and `rpt cmd` can even run programs on the node. On hubs with an administrator, Power Users can now send open commands only, control operators also `*C` commands and `rpt cmd`, and nobody can run programs. Sending needs a sign-in on the account page. Allmon3's internal command ports can't be reached through the web server any more.
+
+### Changed
+- **Child nodes' Allmon3 pages only show things** — If the hub has accounts, commands are sent from the hub's page.
+- **The command log names who sent commands from Allmon3** — They used to say "macro or Allmon3".
+
+### Fixed
+- **`*64` works** — It ran `ilink,10`, which app_rpt doesn't have, so it disconnected nothing. The new `linkkeeper.sh` disconnects every outside system, EchoLink and permanent links included, and leaves our own nodes linked: a hub keeps its child nodes, and a child keeps its hub and the nodes in `[nodes]`.
+- **Net instructions** — They said to key by hand what the schedule does by itself.
+
+---
+
 ## [2.0.21] - 2026-12-30
 
 ### Added

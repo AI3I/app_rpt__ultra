@@ -66,6 +66,22 @@ People with an authenticator enter its code when they sign in. Managing accounts
 
 Don't use `allmon3-passwd` on the hub or its nodes for people with an account: the hub writes Allmon3's users. People in Allmon3's file without an account are left alone on the hub, and copied to its nodes with the rest. While a control operator is logged in to a node with `*CA`, that node accepts the locked commands from anyone who can send it commands, including Power Users in Allmon3.
 
+### Commands from Allmon3
+Once a hub has an administrator, commands sent from its Allmon3 page are checked against the sender's level. People sign in on the `/account/` page to send them; Allmon3's own login is only enough to look.
+
+|Command|Power User|Control Operator, Administrator|
+|-|-|-|
+|Status views|Yes|Yes|
+|`rpt fun` with open commands, such as linking|Yes|Yes|
+|`rpt fun` with `*C0` to `*C9`, also by way of a macro|No|Yes, and app_rpt still wants its own login when the lock is on|
+|`rpt cmd` with `cop`, `ilink`, `status` or `remote`; changes to the allowlist and denylist|No|Yes, signed in with the authenticator|
+|Anything else, such as macro-only commands (`*MC901`) or `rpt cmd ... cmd`, which runs programs|No|No|
+
+* The recordings page's command log shows who sent what from Allmon3, including what was refused.
+* On child nodes, Allmon3 only shows things. Send commands from the hub's page, which has all the nodes.
+* Until the hub has an administrator, everybody with an Allmon3 login can send everything, as Allmon3 does by itself.
+* If the account service stops, commands from the web are refused. The radio, the scheduler and `rptop` aren't affected.
+
 ### Control Operator Login
 ```
 *CA + 4-digit ID + 6-digit code   - Log in (function complete tones; a refusal is silent)
@@ -183,7 +199,7 @@ In the tag, capitals and digits are spelled out and lowercase words are spoken f
 *9<number>    - Call any number directly
 *D            - Hang up
 ```
-Slots are 2-digit numbers in `/opt/app_rpt/lib/emergency_autodialers.txt` (`<slot> <number> <tag>`). The shipped numbers are made up and are refused until you replace them. `*9` works in every operating mode, needs an `[e911]` context with a phone route, and says "phone patch off" when there is none. Child nodes get the hub's list. Arrange a test call with each center before relying on it.
+Slots are 2-digit numbers in `/opt/app_rpt/lib/emergency_autodialers.txt` (`<slot> <number> <tag>`). The shipped numbers are made up and are refused until you replace them. `*9` works in every operating mode, needs an `[e911]` context with a phone route, and says "phone patch off" when there is none. Child nodes get the hub's list.
 
 ### Autopatch Readback & Redial
 `*A` reads the number back in groups before dialing it ("4 1 2 ... 5 5 5 ... 1 2 1 2"), as the RC-850 and CAT controllers did. The number is dialed 1.5 seconds after the last digit. A number the node's `[pbx]` context has no match for is refused with "program error" and not dialed.
@@ -257,45 +273,33 @@ ssh user@repeater.example.com "sudo -u asterisk /opt/app_rpt/bin/statekeeper.sh 
 - Temperature announcements enabled
 - Operating mode changes to "day"
 
-### Scenario 2: Preparing for a Net
+### Scenario 2: A Weekly Net
 
-**Goal**: Switch to net mode, announce countdown warnings
+**Goal**: The repeater announces the net, changes to net mode and changes back, with nobody pressing anything
 
-**15 minutes before net:**
+Put the net in `[schedule]` in _rpt.conf_ (macro = minute hour day month weekday). This one is on Tuesdays from 19:30 to 20:30:
+```ini
+7104=15 19 * * 2    ; Announce net in fifteen minutes
+7103=20 19 * * 2    ; Announce net in ten minutes
+7102=25 19 * * 2    ; Announce net in five minutes
+9003=28 19 * * 2    ; Net Operations
+7101=29 19 * * 2    ; Announce net in one minute
+9001=30 20 * * 2    ; Day Operations
 ```
-*8399#    # Play "Net in 15 minutes"
-```
-
-**10 minutes before net:**
-```
-*8398#    # Play "Net in 10 minutes"
-```
-
-**5 minutes before net:**
-```
-*8397#    # Play "Net in 5 minutes"
-```
-
-**1 minute before net:**
-```
-*8396#    # Play "Net in 1 minute"
-```
-
-**At net start:**
-```
-*C903#    # Switch to net mode
-```
+If the [login lock](#control-operator-login) is on, run `authkeeper.sh apply` as root afterward; it changes `9003` and `9001` to the macros the scheduler can use. Then reload app_rpt.
 
 **What net mode does:**
-- Changes courtesy tone to "net tone"
-- Suppresses telemetry (time, temperature)
-- Relaxes timers (longer hang time, no timeout)
-- Keeps tail messages brief
+- Uses the net courtesy tone (`CTNET`)
+- Turns off the time-out
+- Uses the special ID, and plays tail messages at most once an hour
+- Ignores weather alerts and kerchunking
 
-**After net ends:**
+**By hand**, only when something isn't on the schedule or doesn't go to plan:
 ```
-*C900#    # Return to automatic operations
+*C903#    # Net mode, for a net that isn't scheduled or runs over
+*CB#      # Back to normal, if a net ends early
 ```
+Net mode also ends by itself after 30 quiet minutes (see [Forgotten Modes](#forgotten-modes)).
 
 ### Scenario 3: Weather Alert Response
 

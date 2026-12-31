@@ -846,7 +846,8 @@ install_account_page() {
     local how=reload
     apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
     a2enmod -q cgid headers >/dev/null 2>&1 || true
-    for name in app_rpt__ultra-recordings-private app_rpt__ultra-account; do
+    for name in app_rpt__ultra-recordings-private app_rpt__ultra-account allmon3-app_rpt__ultra; do
+        [[ "$name" != allmon3-* || -e /etc/apache2/conf-enabled/allmon3.conf ]] || continue
         sed "s|/opt/app_rpt/|$DEST_DIR/|g" "$SCRIPT_DIR/$name.conf" >"/etc/apache2/conf-available/$name.conf"
         a2enconf -q "$name" >/dev/null 2>&1 || true
         if apache2ctl configtest >/dev/null 2>&1; then

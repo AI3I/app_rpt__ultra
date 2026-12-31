@@ -35,6 +35,11 @@
 #    are signed in: user.html to everyone, control.html to control operators.  The rest are for
 #    root, over the same socket.
 #
+#    Commands from Allmon3 come here too (allmon3-app_rpt__ultra.conf): "web"
+#    asks the service whether this person can send this command, and passes it
+#    on to Allmon3.  See Accounts.allmon3 for who can send what.  Until someone
+#    is an administrator, everybody with an Allmon3 login can, as without this.
+#
 #    Allmon3's users file and rpt_auth.conf are written from the accounts, and
 #    copied to $BACKUPDIR/accounts, where the child nodes' configkeeper.sh gets
 #    them, with the autodialer and mailbox lists once those are saved from the
@@ -65,14 +70,15 @@ fi
 # -c rather than a here-document: stdin is the request
 exec python3 -I -c "$(
     cat <<'PY'
-import base64, getpass, grp, hashlib, hmac, json, os, pwd, queue, re, secrets, shutil, smtplib, socket
-import socketserver, ssl, struct, subprocess, sys, tempfile, threading, time
+import base64, getpass, grp, hashlib, hmac, http.client, json, os, pwd, queue, re, secrets, shutil, smtplib, socket
+import socketserver, ssl, struct, subprocess, sys, tempfile, threading, time, urllib.parse
 from email.message import EmailMessage
 
 DIR, SOCK, BIN, LIB, NODE, BACKUPS, FLAG = sys.argv[1:8]
 CMD, ARGS = (sys.argv[8:9] or [""])[0], sys.argv[9:]
 LEVELS = ["user", "power", "operator", "administrator"]
 MAXREQ = 8192
+WEBLOG = LIB + "/web_commands.txt"
 
 
 def ask(req):
@@ -127,6 +133,39 @@ def manual(name, token):
         page("200 OK", text)
 
 
+def allmon3(raw, env):
+    """A command from Allmon3's page: pass it on if the service says so"""
+    def reply(kind, text):
+        sys.stdout.write("Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n" + json.dumps({kind: text}))
+    here = "https://" + env.get("HTTP_HOST", "")
+    if env.get("REQUEST_METHOD") != "POST" or env.get("HTTP_ORIGIN", here) != here or env.get("HTTPS") != "on":
+        return reply("SECURITY", "Open this page with https:// to send commands.")
+    q = urllib.parse.parse_qs(raw[:4096].decode("utf-8", "replace"))
+    node, cmd = q.get("node", [""])[0], q.get("cmd", [""])[0]
+    jar = dict(c.strip().partition("=")[::2] for c in env.get("HTTP_COOKIE", "").split(";"))
+    try:
+        a = ask({"allmon3": [node, cmd], "session": jar.get("ultra_account"), "ip": env.get("REMOTE_ADDR", "")})
+    except (OSError, ValueError):
+        return reply("ERROR", "Commands are sent from the hub's page. If this is the hub, its account service isn't running.")
+    if a["status"] != "200 OK":
+        return reply("SECURITY", a["body"]["error"])
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", 16080, timeout=30)
+        c.request("POST", "/cmd", urllib.parse.urlencode({"node": node, "cmd": a["body"]["cmd"]}),
+                  {"Content-Type": "application/x-www-form-urlencoded", "Cookie": "AIOHTTP_SESSION=" + jar.get("AIOHTTP_SESSION", "")})
+        a = c.getresponse()
+        # Without a session of its own it fails instead of saying so
+        r = json.loads(a.read()) if a.status == 200 else {"ERROR": "user not authorized"}
+    except (OSError, ValueError, http.client.HTTPException):
+        return reply("ERROR", "Allmon3 didn't answer. Try again, or sign in again.")
+    if r.get("ERROR") == "user not authorized":
+        return reply("SECURITY", 'Allmon3 has signed you out. <a href="/account/?next=allmon3">Sign in again</a>.')
+    for kind in ("SUCCESS", "ERROR"):
+        if kind in r:
+            return reply(kind, str(r[kind]))
+    reply("ERROR", "Allmon3 didn't answer. Try again.")
+
+
 def web():
     def reply(status, body, cookie=None):
         sys.stdout.write(f"Status: {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
@@ -135,6 +174,8 @@ def web():
     env = os.environ
     # All of it, or Apache cuts the answer short (LimitRequestBody keeps it small)
     raw = sys.stdin.buffer.read()
+    if env.get("SCRIPT_NAME") == "/allmon3/master/cmd":
+        return allmon3(raw, env)
     m = re.search(r"(?:^|;\s*)ultra_account=([\w-]{20,80})", env.get("HTTP_COOKIE", ""))
     p = re.fullmatch(r"/manual/(user|control)\.html", env.get("SCRIPT_NAME", ""))
     if p and env.get("HTTPS") == "on":
@@ -482,6 +523,80 @@ class Accounts:
             s["seen"] = now()
             return s
         raise Refused("Sign in first.", "401 Unauthorized")
+
+    # ---- commands from Allmon3
+
+    # What it can send, matched whole; N is the node.  Anything else is refused.
+    # app_rpt's "rpt cmd" can also run programs ("cmd"), so only these actions.
+    VIEWS = (r"rpt (stats|lstats|nodes|xnode) N", r"rpt status N \d{4} !", r"rpt localnodes", r"rpt show (variables|channels) N",
+             r"iax2 show (registry|netstats|channels)", r"core show (uptime|version|channels|calls)( verbose| concise| seconds)?",
+             r"database show (allowlist|denylist)(/N)?")
+    DIRECT = (r"rpt cmd N (cop|ilink|status|remote) \d{1,3}( [\w.,!/*#-]+)?",
+              r"database put (allowlist|denylist)/N \d+ (\w+|\"[\w .,:'()/-]*\")", r"database del (allowlist|denylist)/N \d+")
+
+    def locked(self, digits):
+        """Whether these digits run a *C0 to *C9 command, also by way of a macro (*50...)"""
+        try:
+            with open("/etc/asterisk/rpt.conf", errors="replace") as f:
+                found = re.findall(r"^(\d+)[ \t]*=[ \t]*([^;\n]*)", f.read(), re.M)
+        except OSError:
+            found = []
+        macros = {}
+        for n, what in found:
+            macros[n] = macros.get(n, "") + " " + what
+        for _ in range(5):
+            if re.search(r"\*(MC|C(?![A-D]))", digits):
+                return True
+            more = " ".join(macros.get(n, "") for n in re.findall(r"\*50(\d+)", digits))
+            if not more:
+                return False
+            digits = more.upper()
+        return True
+
+    def allmon3(self, node, cmd, token, ip):
+        """Check a command from Allmon3 and return it as it should be sent"""
+        node, cmd = str(node), " ".join(str(cmd).split())
+        if not any(a["level"] == LEVELS[3] and a["status"] == "active" for a in self.db.values()):
+            return {"cmd": cmd}
+        try:
+            s = self.session(token)
+        except Refused:
+            raise Refused('To send commands, <a href="/account/?next=allmon3">sign in on the account page</a>.', "401 Unauthorized")
+        rank = LEVELS.index(self.db[s["call"]]["level"])
+        def fits(patterns):
+            return any(re.fullmatch(p.replace("N", node), cmd, re.A) for p in patterns)
+        # Each one starts a new command, so two requests can't be put together
+        m = re.fullmatch(r"rpt fun (\d+) ((\*[0-9A-D]+#?)+)", cmd, re.A | re.I)
+        fun = m and m[1] == node and m[2].upper()
+        view = re.fullmatch(r"\d{4,7}", node, re.A) and fits(self.VIEWS)
+        try:
+            if rank < 1:
+                raise Refused("Your account can't send commands.")
+            if not re.fullmatch(r"\d{4,7}", node, re.A) or not (view or fun or fits(self.DIRECT)):
+                raise Refused("That command can't be sent from here.")
+            if not view and (not fun or self.locked(fun)):
+                if rank < 2:
+                    raise Refused("That command is for control operators.")
+                if not s["verified"]:
+                    raise Refused('That command needs your authenticator. <a href="/account/">Set it up, or sign in again with its code</a>.')
+        except Refused as x:
+            self.weblog(node, s["call"], "refused", fun or cmd)
+            raise Refused(x.body["error"], "403 Forbidden")
+        if not view:
+            self.weblog(node, s["call"], "", fun or cmd)
+        return {"cmd": f"rpt fun {node} {fun}" if fun else cmd}
+
+    def weblog(self, node, call, result, what):
+        """For recordkeeper.sh, which puts it in the command log.  No login codes or phone numbers."""
+        what = re.sub(r"(\*CA|\*A|\*60|\*9)[0-9]+", r"\1...", what)
+        row = "\t".join([str(now()), re.sub(r"\D", "", node)[:7] or "0", call, result, re.sub(r"[^ -~]", "?", what)[:80]]) + "\n"
+        with self.lock:
+            try:
+                with open(WEBLOG) as f:
+                    old = f.readlines()
+            except OSError:
+                old = []
+            write(WEBLOG, "".join(old[-1999:] + [row]), 0o640, 0, grp.getgrnam("asterisk").gr_gid)
 
     def signout(self, call, but=None):
         self.sessions = {k: s for k, s in self.sessions.items() if s["call"] != call or s is but}
@@ -1166,6 +1281,8 @@ def serve():
                     if uid != 0:
                         raise Refused("root only", "403 Forbidden")
                     out["body"] = accounts.cli(q["cli"], q["args"])
+                elif "allmon3" in q:
+                    out["body"] = accounts.allmon3(*q["allmon3"], q["session"], str(q["ip"]))
                 elif "whoami" in q:     # markkeeper.sh
                     out["body"] = accounts.me(accounts.session(q["whoami"]))
                 else:

@@ -77,6 +77,10 @@ Autodial slots. `dial <slot>` reads the slot back (tag, then the number in group
 |AUTODIAL|/opt/app_rpt/lib/autodialers.txt|Autodial slots: `<3-digit slot> <number> <tag ...>` per line.|
 
 `number <digits>` (the `[autopatch]` context, `*A`) reads a number back in the same groups before it's dialed, after checking that `[pbx]` has a match for it.
+### linkkeeper.sh
+#### Run by `*64`
+Disconnects every system linked directly to the node that isn't ours, including EchoLink stations and permanent links. On a hub, ours are the child nodes it keeps settings for in _$BACKUPDIR_. On a child node, they are its hub and the nodes in `[nodes]` in _rpt.conf_. It doesn't stop an outside system from connecting again; the allowlist does. `linkkeeper.sh list` shows the links and which are ours, without changing anything.
+
 ### rptop.sh
 #### BY INVOCATION ONLY, as root
 Runs a control operator command (`*C...`) on this node from the command line, as `rptop`. `rpt fun` obeys the [login lock](#authkeepersh), so a locked command sent with it does nothing; `rptop` needs no login.

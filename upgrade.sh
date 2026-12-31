@@ -835,7 +835,8 @@ install_account_page() {
     local how=reload
     apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
     a2enmod -q cgid headers >/dev/null 2>&1 || true
-    for name in app_rpt__ultra-recordings-private app_rpt__ultra-account; do
+    for name in app_rpt__ultra-recordings-private app_rpt__ultra-account allmon3-app_rpt__ultra; do
+        [[ "$name" != allmon3-* || -e /etc/apache2/conf-enabled/allmon3.conf ]] || continue
         sed "s|/opt/app_rpt/|$INSTALL_BASE/|g" "$REPO_DIR/$name.conf" >"/etc/apache2/conf-available/$name.conf"
         a2enconf -q "$name" >/dev/null 2>&1 || true
         if apache2ctl configtest >/dev/null 2>&1; then
@@ -847,6 +848,25 @@ install_account_page() {
     done
     [[ ${#enabled[@]} -eq 0 ]] || systemctl "$how" apache2 2>/dev/null || true
     log_info "Account page: https://<this hub>/account/.  To make yourself an administrator: sudo $INSTALL_BASE/bin/accountkeeper.sh level <callsign> administrator"
+}
+
+# Child nodes whose hub has accounts: their own Allmon3 pages only show things,
+# and commands are sent from the hub's page, which checks who can send them
+# (allmon3-app_rpt__ultra.conf).
+install_allmon3_check() {
+    local name=allmon3-app_rpt__ultra how=reload
+    [[ -d "$INSTALL_BASE/lib/hubsync/accounts" && -e /etc/apache2/conf-enabled/allmon3.conf ]] || return 0
+    grep -q '^FETCHLOCAL=1' "$INSTALL_BASE/config.ini" 2>/dev/null || return 0
+    apache2ctl -M 2>/dev/null | grep -q cgid || how=restart
+    a2enmod -q cgid >/dev/null 2>&1 || true
+    sed "s|/opt/app_rpt/|$INSTALL_BASE/|g" "$REPO_DIR/$name.conf" >"/etc/apache2/conf-available/$name.conf"
+    a2enconf -q "$name" >/dev/null 2>&1 || true
+    if apache2ctl configtest >/dev/null 2>&1; then
+        systemctl "$how" apache2 2>/dev/null || true
+    else
+        a2disconf -q "$name" >/dev/null 2>&1 || true
+        log_warn "Apache rejected $name.conf; left disabled"
+    fi
 }
 
 # Append a block of extensions_custom.conf.example (from the line matching
@@ -1124,6 +1144,29 @@ migrate_kerchunk_threshold() {
             log_info "KERCHUNK_THRESHOLD set to the new default, 4, in $f"
         fi
     done
+    return 0
+}
+
+# *64 ran ilink,10, which app_rpt doesn't have.  It drops the outside links
+# now (linkkeeper.sh).  A *64 that was changed to something else is left alone.
+migrate_outside_links() {
+    local f n=0
+    for f in /etc/asterisk/rpt.conf "$BACKUP_BASE"/*/rpt.conf; do
+        [[ -f "$f" && ( "$f" == /etc/* || "$(basename "$(dirname "$f")")" =~ ^[0-9]+$ ) ]] || continue
+        grep -qE '^64=ilink,10([[:space:]]|$)' "$f" || continue
+        awk -v cmd="64=cmd,sudo $INSTALL_BASE/bin/linkkeeper.sh outside" '
+            /^64=ilink,10([ \t]|$)/ { c = index($0, ";"); $0 = c ? sprintf("%-" (c - 1) "s; Disconnect outside links, keep our own nodes", cmd) : cmd }
+            { print }' "$f" >"$f.lktmp" && cat "$f.lktmp" >"$f"
+        rm -f "$f.lktmp"
+        n=1
+        log_info "$f: *64 disconnects the outside links"
+    done
+    for f in /etc/allmon3/web.ini "$BACKUP_BASE"/*/web.ini; do
+        if [[ -f "$f" ]]; then sed -i 's/ \*64 = Disconnect all temporary links$/ *64 = Disconnect outside links, keep our own nodes/' "$f"; fi
+    done
+    if [[ $n -eq 1 ]] && asterisk -rx "core show version" &>/dev/null; then
+        asterisk -rx "module reload app_rpt.so" &>/dev/null || log_warn "app_rpt reload failed; *64 works after Asterisk restarts"
+    fi
     return 0
 }
 
@@ -1595,7 +1638,7 @@ validate_installation() {
         "common.sh" "asterisk.sh" "cmdparser.sh" "configkeeper.sh"
         "auditkeeper.sh" "authkeeper.sh" "ctkeeper.sh" "ctwriter.sh" "datadumper.sh" "datekeeper.sh"
         "gpio.sh" "idkeeper.sh" "msgreader.sh" "msgwriter.sh"
-        "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
+        "linkkeeper.sh" "restart.sh" "sayip.sh" "speaktext.sh" "statekeeper.sh"
         "system.sh" "tailkeeper.sh" "timekeeper.sh" "weatheralert.sh"
         "weatherkeeper.sh" "wireless.sh" "kerchunkd.sh" "recordkeeper.sh" "mailkeeper.sh" "markkeeper.sh" "accountkeeper.sh" "demoreader.sh" "remotebase.sh"
         "saymsg.sh" "autodialer.sh" "sigreport.sh" "rptop.sh"
@@ -1899,6 +1942,7 @@ main() {
     # Step 1.7: Sort the courtesy tones, and move the settings that name them
     # while config.ini still has the old numbers throughout
     migrate_courtesy_tones
+    migrate_outside_links
     migrate_kerchunk_threshold
     echo ""
 
@@ -1933,6 +1977,7 @@ main() {
     migrate_archive_format
     install_recordings_page
     [[ "$DRY_RUN" == true ]] || install_account_page
+    [[ "$DRY_RUN" == true ]] || install_allmon3_check
     install_new_features
     # Reloads above put app_rpt's control state back to 0; restore the mode's
     if [[ "$DRY_RUN" == false ]] && asterisk -rx "core show version" &>/dev/null; then

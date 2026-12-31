@@ -48,6 +48,30 @@ set -euo pipefail
 
 "$BINDIR/auditkeeper.sh" || true # it has logged why
 
+# The ports of Allmon3's live view, as empty files for Apache to check
+# (allmon3-app_rpt__ultra.conf).  They only change when Allmon3 is restarted.
+allmon3_ports() {
+    local dir="$BASEDIR/lib/allmon3-ports" url=http://127.0.0.1:16080/node pid nodes node port new
+    [[ -e /etc/apache2/conf-enabled/allmon3-app_rpt__ultra.conf ]] || return 0
+    pid=$(systemctl show -p MainPID --value allmon3 2>/dev/null) || return 0
+    [[ "${pid:-0}" != 0 && ! -e "$dir/pid-$pid" ]] || return 0
+    nodes=$(curl -sf -m 5 "$url/listall" | jq -r '.SUCCESS[]') && [[ -n "$nodes" ]] || return 0
+    new=$(mktemp -d "$dir.XXXXXX")
+    nodes+=" $(sudo -n sed -nE 's/^[[:space:]]*voters[[:space:]]*=//p' /etc/allmon3/allmon3.ini 2>/dev/null | tr -c '0-9' ' ')"
+    for node in $(tr -s '[:space:]' '\n' <<<"$nodes" | sort -u); do
+        port=$(curl -sf -m 5 "$url/$node/config" | jq -r '.SUCCESS.statport // empty') || true
+        [[ ! "$port" =~ ^[0-9]+$ ]] || : >"$new/$port"
+        grep -qE '^[[:space:]]*voters[[:space:]]*=' /etc/allmon3/allmon3.ini 2>/dev/null || continue
+        port=$(curl -sf -m 5 "$url/$node/voter" | jq -r '.SUCCESS.voterport // empty') || true
+        [[ ! "$port" =~ ^[0-9]+$ ]] || : >"$new/$port"
+    done
+    : >"$new/pid-$pid"
+    chmod 755 "$new"
+    rm -rf "$dir"
+    mv "$new" "$dir"
+}
+allmon3_ports || true
+
 [[ "${FETCHLOCAL:-0}" == "1" ]] && exit 0
 
 if [[ -z "${RECORDDIR:-}" ]] || [[ ! -d "$RECORDDIR" ]]; then
@@ -336,6 +360,29 @@ def write(path, body):
     os.chmod(path + ".tmp", 0o644)
     os.replace(path + ".tmp", path)
 
+# Commands sent from Allmon3, and by whom (accountkeeper.sh): time, node, callsign,
+# "refused" or nothing, command
+web = {}
+try:
+    with open(os.path.join(os.path.dirname(privatefile), "web_commands.txt"), errors="replace") as f:
+        for line in f:
+            cells = line.rstrip("\n").split("\t")
+            if len(cells) == 5 and cells[0].isdigit():
+                web.setdefault(cells[1], []).append([int(cells[0])] + cells[2:])
+except OSError:
+    pass
+
+def name_web(rows, sent):
+    """Say who sent the commands app_rpt logged as a macro's, and add those it doesn't log"""
+    for t, who, result, what in sent:
+        codes, seen = re.findall(r"\*[0-9A-D]+", what) if not result else [], False
+        for row in rows:
+            code = row[4].rstrip(".")
+            if row[1] == "macro" and -5 <= row[0] - t <= 60 and any(c.startswith(code) or code.startswith(c) for c in codes):
+                row[1], row[2], seen = "web", who, True
+        if not seen and (result or not codes):
+            rows.append([t, "web", who, result, what, ""])
+
 kept, commands = {}, {}
 expired = time.time() - (int(retention) + 1) * 86400 if retention.isdigit() else 0
 for node in nodes:
@@ -352,6 +399,8 @@ for node in nodes:
                     cells = line.rstrip("\n").split("\t")
                     if len(cells) == 6 and cells[0].isdigit():
                         rows.append([int(cells[0])] + cells[1:])
+    if node in web:
+        name_web(rows, web[node])
     if rows:
         commands[node] = sorted(rows)[-2000:]
 write(privatefile, {"commands": commands, "kept": kept})
